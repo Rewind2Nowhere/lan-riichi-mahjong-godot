@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="18" fill="#0f766e"/>
+  <rect x="20" y="16" width="88" height="96" rx="10" fill="#f8fafc"/>
+  <text x="64" y="58" text-anchor="middle" font-family="Arial, sans-serif" font-size="30" font-weight="700" fill="#111827">立</text>
+  <text x="64" y="91" text-anchor="middle" font-family="Arial, sans-serif" font-size="30" font-weight="700" fill="#111827">麻</text>
+</svg>

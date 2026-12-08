@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://full_table_demo"]
+
+[ext_resource type="Script" path="res://scripts/FullTableDemo.gd" id="1_full"]
+
+[node name="FullTableDemo" type="Node3D"]
+script = ExtResource("1_full")
