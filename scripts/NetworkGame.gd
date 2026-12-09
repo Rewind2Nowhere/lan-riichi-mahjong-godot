@@ -3292,7 +3292,24 @@ func _broadcast_state() -> void:
 		var view := "agent" if agent else ("spectator" if watching else "player")
 		if not snapshots.has(view):
 			snapshots[view] = _public_state_snapshot(agent, view == "spectator")
-		_send_state_update(peer_id, _snapshot_for_seat(snapshots[view], player.seat))
+		var snapshot := _snapshot_for_seat(snapshots[view], player.seat)
+		if agent and snapshot.has("decision_clock"):
+			snapshot = _mask_agent_claim_clocks(snapshot, player.seat)
+		_send_state_update(peer_id, snapshot)
+
+
+func _mask_agent_claim_clocks(source: Dictionary, viewer_seat: int) -> Dictionary:
+	var snapshot := source.duplicate()
+	var decision: Dictionary = source.decision_clock.duplicate()
+	var clocks: Array = decision.seats.duplicate()
+	var turn: int = snapshot.get("turn_seat", -1)
+	for seat in range(clocks.size()):
+		# Another seat's private call window can signal a concealed hand pattern.
+		if seat != viewer_seat and seat != turn:
+			clocks[seat] = {"active": false, "free_ms": 0, "reserve_ms": 0}
+	decision.seats = clocks
+	snapshot.decision_clock = decision
+	return snapshot
 
 
 func _send_state_update(peer_id: int, snapshot: Dictionary) -> void:

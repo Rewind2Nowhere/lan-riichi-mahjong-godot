@@ -253,8 +253,10 @@ func _observe() -> Dictionary:
 		"label": game.displayed_round_label(), "hand_serial": state.hand_serial,
 		"dealer": game.displayed_dealer_seat(), "turn": state.get("turn_seat", -1),
 		"honba": state.get("hand_start", {}).get("honba", state.honba),
-		"riichi_sticks": state.riichi_sticks
+		"riichi_sticks": state.riichi_sticks,
+		"tiles_remaining": state.get("wall", []).size()
 	}
+	response.decision_clock = _decision_clock_view(state, seat)
 	if state.has("rules"):
 		response.rules = _public_rules(state.rules)
 	if state.get("hand_complete", false):
@@ -264,6 +266,21 @@ func _observe() -> Dictionary:
 			option.erase("send")
 			response.actions.append(option)
 	return response
+
+
+func _decision_clock_view(state: Dictionary, viewer_seat: int) -> Dictionary:
+	var clocks: Array = game.visible_decision_times()
+	return {
+		"generation": state.get("decision_clock", {}).get("generation", -1),
+		"turn": _active_clock(clocks, state.get("turn_seat", -1)),
+		"own": _active_clock(clocks, viewer_seat)
+	}
+
+
+func _active_clock(clocks: Array, seat: int) -> Variant:
+	if seat < 0 or seat >= clocks.size() or not clocks[seat].active:
+		return null
+	return {"seat": seat, "free_ms": clocks[seat].free_ms, "reserve_ms": clocks[seat].reserve_ms}
 
 
 func _public_rules(active_rules: Dictionary) -> Dictionary:
