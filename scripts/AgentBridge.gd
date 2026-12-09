@@ -236,10 +236,13 @@ func _observe() -> Dictionary:
 		response.hand = {
 			"closed": _tile_codes(hand.closed),
 			"drawn": rules.tile_name(hand.drawn_tile) if hand.drawn_tile >= 0 else null,
-			"melds": _own_melds(hand.melds + hand.concealed_kans),
+			"melds": _meld_views(hand.melds + hand.concealed_kans, true),
 			"riichi": hand.riichi, "riichi_pending": hand.riichi_pending
 		}
 	response.rivers = state.discards.map(_tile_codes)
+	response.discard_history = state.get("discard_history", []).map(_discard_view)
+	response.melds = state.player_states.map(
+		func(player): return _meld_views(player.melds + player.concealed_kans))
 	response.latest_river_seat = state.get("river_highlight_seat", -1)
 	response.dora_indicators = _tile_codes(state.get("dora_indicators", []))
 	if state.get("show_ura_indicators", false):
@@ -284,8 +287,27 @@ func _tile_codes(tiles: Array) -> Array:
 	return tiles.map(func(tile): return rules.tile_name(tile) if tile >= 0 else null)
 
 
-func _own_melds(melds: Array) -> Array:
-	return melds.map(func(meld): return {"type": meld.type, "tiles": _tile_codes(meld.tiles)})
+func _discard_view(discard: Dictionary) -> Dictionary:
+	return {"id": discard.id, "seat": discard.seat, "tile": rules.tile_name(discard.tile),
+		"from_draw": discard.from_draw}
+
+
+func _meld_views(melds: Array, show_own_concealed := false) -> Array:
+	var result: Array = []
+	for meld in melds:
+		var tiles := _tile_codes(meld.tiles)
+		var concealed: bool = meld.type == "concealed_kan"
+		if concealed and not show_own_concealed and not tiles.is_empty():
+			tiles[0] = null
+			tiles[-1] = null
+		var called: int = meld.get("called_tile", -1)
+		result.append({
+			"type": meld.type, "tiles": tiles,
+			"from_seat": null if concealed else meld.get("from"),
+			"called_tile": rules.tile_name(called) if called >= 0 else null,
+			"discard_id": meld.get("discard_id")
+		})
+	return result
 
 
 func _settlement(state: Dictionary) -> Dictionary:

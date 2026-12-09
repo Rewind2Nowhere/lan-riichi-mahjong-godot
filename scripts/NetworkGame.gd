@@ -426,6 +426,7 @@ func _deal_new_hand(message: String) -> void:
 			"reserve_ms": int(active_rules.reserve_seconds) * 1000
 		})
 	game_state.erase("discard_event")
+	game_state.discard_history = []
 	game_state.discard_slots = [-1.0, -1.0, -1.0, -1.0]
 	game_state.hand_serial = int(game_state.get("hand_serial", 0)) + 1
 	game_state.hand_start = {
@@ -1045,9 +1046,11 @@ func _discard_tile_from_state(seat: int, tile_index: int) -> bool:
 		game_state.all_discards = [[], [], [], []]
 	game_state.all_discards[seat].append(tile)
 	decision_generation += 1
-	game_state.discard_event = {
+	var discard_event := {
 		"id": decision_generation, "seat": seat, "tile": tile, "from_draw": tile_index == -1
 	}
+	game_state.discard_event = discard_event
+	game_state.get_or_add("discard_history", []).append(discard_event)
 	game_state.last_discard = tile
 	game_state.last_discard_seat = seat
 	game_state.claim_passes = []
@@ -1296,7 +1299,11 @@ func _apply_claim(seat: int, meld_type: String, meld_tiles: Array) -> void:
 	var actual_meld_tiles: Array = [discard_tile]
 	actual_meld_tiles.append_array(taken_tiles)
 	actual_meld_tiles = MahjongRules.sorted_tiles(actual_meld_tiles)
-	state.melds.append({"type": meld_type, "tiles": actual_meld_tiles, "from": discard_seat, "called_tile": discard_tile, "order": _next_meld_order(state)})
+	state.melds.append({
+		"type": meld_type, "tiles": actual_meld_tiles, "from": discard_seat,
+		"called_tile": discard_tile, "discard_id": game_state.get("discard_event", {}).get("id"),
+		"order": _next_meld_order(state)
+	})
 	_clear_discard_slot(seat)
 	if meld_type == "chi" or meld_type == "pon":
 		state.kuikae_forbidden = _kuikae_forbidden_bases(discard_tile, actual_meld_tiles)
@@ -3265,7 +3272,7 @@ func _broadcast_state() -> void:
 	_refresh_settlement_timer()
 	var snapshots := {}
 	if is_spectating():
-		spectator_table_state = _public_state_snapshot(true, true)
+		spectator_table_state = _public_state_snapshot(false, true)
 		snapshots["spectator"] = spectator_table_state
 	state_changed.emit()
 	_maybe_record_stats_from_state()
@@ -3280,7 +3287,7 @@ func _broadcast_state() -> void:
 		var agent: bool = player.get("agent_client", false)
 		var view := "agent" if agent else ("spectator" if watching else "player")
 		if not snapshots.has(view):
-			snapshots[view] = _public_state_snapshot(not agent, view == "spectator")
+			snapshots[view] = _public_state_snapshot(agent, view == "spectator")
 		_send_state_update(peer_id, _snapshot_for_seat(snapshots[view], player.seat))
 
 
@@ -3341,18 +3348,23 @@ func _snapshot_for_seat(public_state: Dictionary, seat: int) -> Dictionary:
 	return snapshot
 
 
-func _public_state_snapshot(reveal_settlement_hands := true, reveal_all_hands := false) -> Dictionary:
+func _public_state_snapshot(agent_view := false, reveal_all_hands := false) -> Dictionary:
 	# Only the per-recipient hand differs. RPC serializes this view before it returns.
 	var public_state := game_state.duplicate()
+	if not agent_view:
+		# Desktop clients and bots only need the latest discard event.
+		public_state.erase("discard_history")
 	if not public_state.has("player_states"):
 		return public_state
 	var states: Array = []
 	for seat in range(game_state.player_states.size()):
 		var state: Dictionary = game_state.player_states[seat]
-		if not reveal_all_hands and (not reveal_settlement_hands or not _seat_hand_is_public(seat)):
+		if not reveal_all_hands and (agent_view or not _seat_hand_is_public(seat)):
 			state = state.duplicate()
 			state.closed = _hidden_tiles(state.get("closed", []).size())
 			state.drawn_tile = -2 if int(state.get("drawn_tile", -1)) != -1 else -1
+			if agent_view:
+				state.concealed_kans = state.concealed_kans.map(_public_concealed_kan)
 		states.append(state)
 	public_state.player_states = states
 	if game_state.get("hand_complete", false):
@@ -3376,6 +3388,13 @@ func _public_state_snapshot(reveal_settlement_hands := true, reveal_all_hands :=
 	if not _ura_indicators_are_public():
 		public_state.ura_indicators = _hidden_tiles(game_state.get("ura_indicators", []).size())
 	return public_state
+
+
+func _public_concealed_kan(meld: Dictionary) -> Dictionary:
+	var visible := meld.duplicate(true)
+	visible.tiles[0] = -2
+	visible.tiles[-1] = -2
+	return visible
 
 
 func _seat_hand_is_public(seat: int) -> bool:
