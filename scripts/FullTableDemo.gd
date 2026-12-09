@@ -196,7 +196,7 @@ func _refresh_from_game() -> void:
 
 
 func _view_seat() -> int:
-	if NetworkGame.host_spectating:
+	if NetworkGame.is_spectating():
 		return spectator_seat
 	return maxi(0, NetworkGame.get_my_seat())
 
@@ -241,11 +241,11 @@ func _add_spectator_controls() -> void:
 
 
 func _spectator_shows_hand(seat: int) -> bool:
-	return NetworkGame.host_spectating and (spectator_all_hands or seat == spectator_seat)
+	return NetworkGame.is_spectating() and (spectator_all_hands or seat == spectator_seat)
 
 
 func _spectator_flips_hand(seat: int) -> bool:
-	return NetworkGame.host_spectating and spectator_all_hands and seat != spectator_seat
+	return NetworkGame.is_spectating() and spectator_all_hands and seat != spectator_seat
 
 
 func _shown_hand_layout(seat: int) -> Dictionary:
@@ -271,12 +271,10 @@ func _render_table_from_game() -> void:
 	var states: Array = NetworkGame.table_state().player_states
 	for seat in range(4):
 		var hand: Dictionary = states[seat]
-		var show_hand := _spectator_shows_hand(seat)
-		if show_hand:
-			hand = NetworkGame.game_state.player_states[seat]
+		var show_hand := _spectator_shows_hand(seat) or _is_public_winner(seat)
 		var closed_codes := _tile_codes_from_ints(hand.get("closed", []))
 		var drawn_code := _tile_code_or_empty(hand.get("drawn_tile", -1))
-		if NetworkGame.host_spectating and not show_hand:
+		if NetworkGame.is_spectating() and not show_hand:
 			closed_codes.fill("back")
 			if not drawn_code.is_empty():
 				drawn_code = "back"
@@ -292,7 +290,7 @@ func _render_table_from_game() -> void:
 	_add_center_score_labels()
 	_add_riichi_sticks_from_game()
 	_add_player_name_labels()
-	if NetworkGame.host_spectating:
+	if NetworkGame.is_spectating():
 		_add_spectator_controls()
 	else:
 		_add_table_action_labels()
@@ -354,6 +352,12 @@ func _on_hand_tile_input(_camera: Node, event: InputEvent, _position: Vector3, _
 
 func _standing_display_code(code) -> String:
 	return "hidden" if str(code) == "back" else str(code)
+
+
+func _is_public_winner(seat: int) -> bool:
+	var state := NetworkGame.table_state()
+	return state.get("hand_complete", false) and state.get("win_type", "") in ["ron", "tsumo"] \
+		and state.get("winner_seats", []).has(seat)
 
 
 func _should_lay_down_hand(seat: int) -> bool:

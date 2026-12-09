@@ -29,7 +29,6 @@ var suukaikan_check: CheckBox
 var suucha_riichi_check: CheckBox
 var nagashi_mangan_check: CheckBox
 var yaku_checks := {}
-var host_spectate_check: CheckBox
 var host_button: Button
 var join_button: Button
 var start_game_button: Button
@@ -273,11 +272,6 @@ func _build_room_card(parent: VBoxContainer) -> void:
 	room_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	room_label.add_theme_font_size_override("font_size", 14)
 	card.add_child(room_label)
-
-	host_spectate_check = CheckBox.new()
-	host_spectate_check.text = "Host as spectator"
-	card.add_child(host_spectate_check)
-
 
 func _build_log_card(parent: VBoxContainer) -> void:
 	var card := _card(parent, "Log", true)
@@ -802,8 +796,6 @@ func _refresh_lobby_ui() -> void:
 	var busy := connected or reconnecting
 	var seat := NetworkGame.get_my_seat()
 	var seat_text := "Not seated" if seat == -1 else "%s seat" % MahjongRules.SEAT_NAMES[seat]
-	if NetworkGame.host_spectating:
-		seat_text = "Spectator host"
 	status_label.text = "%s. %s. %s" % [
 		"Reconnecting" if reconnecting else ("Connected" if connected else "Offline"),
 		seat_text,
@@ -812,7 +804,6 @@ func _refresh_lobby_ui() -> void:
 
 	_refresh_seat_options()
 
-	host_spectate_check.disabled = busy
 	host_button.disabled = busy
 	join_button.disabled = busy
 	disconnect_button.disabled = not busy
@@ -852,8 +843,9 @@ func _refresh_seat_options() -> void:
 			if player.seat == seat:
 				selection = index
 		option.select(selection)
-	room_label.text = "Waiting for a seat: %s" % ", ".join(waiting) if not waiting.is_empty() else (
-		"Empty seats are filled by bots." if editable else "The host assigns seats.")
+	room_label.text = "Unseated players watch. Bots fill empty seats."
+	if not waiting.is_empty():
+		room_label.text += "\nUnseated: %s" % ", ".join(waiting)
 
 
 func _on_seat_selected(index: int, seat: int) -> void:
@@ -914,7 +906,7 @@ func _on_host_pressed() -> void:
 	_save_profile_id()
 	NetworkGame.set_pending_rules(_rules_from_ui())
 	_normalize_port_edit(host_port_edit)
-	if not NetworkGame.host_game(name_edit.text, _port_from_edit(host_port_edit), host_spectate_check.button_pressed):
+	if not NetworkGame.host_game(name_edit.text, _port_from_edit(host_port_edit)):
 		_append_log(NetworkGame.last_error)
 	_refresh()
 

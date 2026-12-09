@@ -36,6 +36,7 @@ func _start() -> void:
 	game = root.get_node("NetworkGame")
 	rules = root.get_node("MahjongRules")
 	game.local_stats_enabled = false
+	game.local_agent_client = true
 	game.local_device_id = "agent-" + Crypto.new().generate_random_bytes(16).hex_encode()
 	game.state_changed.connect(_advance_revision)
 	game.lobby_changed.connect(_advance_revision)
@@ -221,25 +222,23 @@ func _observe() -> Dictionary:
 		response.seat = -1
 		response.status = "reconnecting"
 		return response
-	if seat < 0:
-		if game.is_local_player_registered():
-			response.status = "lobby"
-			return response
+	if not game.is_local_player_registered():
 		response.status = "joining" if game.is_network_active() else (
 			"join_failed" if not game.last_error.is_empty() else "offline")
 		return response
 	if not state.has("player_states"):
 		response.status = "lobby"
 		return response
-	var hand: Dictionary = game.my_state()
 	response.status = "finished" if state.get("game_over", false) else (
-		"settlement" if state.get("hand_complete", false) else "playing")
-	response.hand = {
-		"closed": _tile_codes(hand.closed),
-		"drawn": rules.tile_name(hand.drawn_tile) if hand.drawn_tile >= 0 else null,
-		"melds": _own_melds(hand.melds + hand.concealed_kans),
-		"riichi": hand.riichi, "riichi_pending": hand.riichi_pending
-	}
+		"settlement" if state.get("hand_complete", false) else ("spectating" if seat < 0 else "playing"))
+	if seat >= 0:
+		var hand: Dictionary = game.my_state()
+		response.hand = {
+			"closed": _tile_codes(hand.closed),
+			"drawn": rules.tile_name(hand.drawn_tile) if hand.drawn_tile >= 0 else null,
+			"melds": _own_melds(hand.melds + hand.concealed_kans),
+			"riichi": hand.riichi, "riichi_pending": hand.riichi_pending
+		}
 	response.rivers = state.discards.map(_tile_codes)
 	response.latest_river_seat = state.get("river_highlight_seat", -1)
 	response.dora_indicators = _tile_codes(state.get("dora_indicators", []))

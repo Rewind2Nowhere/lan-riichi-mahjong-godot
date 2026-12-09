@@ -1,25 +1,24 @@
 # LAN Riichi Mahjong Prototype
 
-A four-seat LAN riichi mahjong prototype built with Godot 4.6. It supports one to four human players, with strategy bots in empty seats, and includes a 3D table, customizable rules, and local play statistics.
+A four-seat LAN riichi mahjong prototype built with Godot 4.6. It supports up to four seated players, with strategy bots in empty seats, and includes a 3D table, customizable rules, and local play statistics.
 
 ## Run
 
 1. Open the project with Godot 4.6.x and run the main scene.
 2. One player clicks `Host`. Other players enter the host's LAN address and port and click `Join`. Use `localhost` for another instance on the same computer.
-3. In the **Room** card, the host assigns every connected player to an East, South, West, or North seat. The host sets the rules and clicks `Start Game`. Each empty seat is filled by a bot.
+3. In the **Room** card, the host assigns seats to the people or Agents who will play. The host sets the rules and clicks `Start Game`. Unseated participants watch, and bots fill empty seats.
 4. Click a tile to discard it. Available actions appear below your hand. Riichi and win declarations are still available when a false declaration can be made.
 5. Review the hand settlement at the end of each hand. It separates base payments, honba, riichi sticks, and other transfers, and shows what each payer paid for each win. The next hand starts automatically after 10 seconds. The host can advance earlier using `Next Hand`. Countdown and navigation remain visible when the settlement is hidden to view the table. The centered settlement panel includes each winner’s red winning tile. The last hand also shows the final standings, and each player can click `Return to Lobby` when ready.
 
-The default port is UDP `42424`. Use the same project version on the host and clients so they use the same state synchronization protocol and ENet compression settings. While a match is in progress, a bot takes over for a disconnected client. After an unexpected disconnection during a match, a client automatically retries the same room. It resumes the same match and seat using its local device profile. Press Disconnect to cancel retries. New players can join when the room is idle or the current match ends. The lobby supports room chat and stores the player name and play statistics locally, and calculates M.Rating from those statistics.
+The default port is UDP `42424`. Use the same project version on the host and clients so they use the same state synchronization protocol and ENet compression settings. While a match is in progress, a bot takes over for a disconnected client. After an unexpected disconnection during a match, a client automatically retries the same room. It resumes the same match and role using its local device profile. Press Disconnect to cancel retries. New players can join when the room is idle or the current match ends. The lobby supports room chat and stores the player name and play statistics locally, and calculates M.Rating from those statistics.
 
-## Host as spectator
+## Spectating
 
-1. Check **Host as spectator** in the Room card, then click **Host**. All four seats are available to remote players or Agent bridges.
-2. Set the rules in the lobby, assign each player a seat in the **Room** card, and click **Start Game**. Choose **Tonpuu** for an East-only match. Strategy bots fill any empty seats.
-3. Use the arrows beside the nearest hand to switch seats. The host sees the selected seat's hand by default. **Show All Hands** turns the other three hands toward the center so their tile faces are visible. **Show Viewed Hand Only** restores the single-hand view.
-4. Review the hand and match results, switch between the table and settlement, and advance with **Next Hand** or the settlement countdown.
+1. Click **Host** to open a room. Participants with no assigned seat, including the host, enter spectator mode when the host starts the game. Leaving all four seats empty starts a match between four bots.
+2. Use the arrows beside the nearest hand to switch seats. **Show All Hands** turns the other three hands toward the center. **Show Viewed Hand Only** restores the single-hand view. Winning hands are face up at settlement in either view.
+3. Use **View Table** or **View Results** to switch between the table and settlement. The host can advance with **Next Hand**, whether seated or spectating. The settlement countdown also advances automatically.
 
-In a spectator-hosted room, each seated client receives its own concealed hand. Opponents' concealed tiles stay masked in seated clients' snapshots through settlement. The Agent API continues to return only its own hand and the allowed public information.
+Desktop spectators receive the four hands for viewing. The Agent API exposes only the caller's own hand and allowed public information. Unseated Agents can follow public play and settlement without an action list.
 
 ## Agent API
 
@@ -51,7 +50,7 @@ state = request("observe")["state"]
 # request("act", revision=state["revision"], action=chosen_action["id"])
 ```
 
-- `join` starts connecting. Poll `observe` for `joining`, `lobby`, `playing`, `join_failed`, `reconnecting`, `settlement`, or `finished`. A registered agent waiting for the host to assign its seat reports `lobby` with seat `-1`. `leave` disconnects and cancels reconnect attempts.
+- `join` starts connecting. Poll `observe` for `joining`, `lobby`, `playing`, `spectating`, `join_failed`, `reconnecting`, `settlement`, or `finished`. A registered agent waiting for the host to assign its seat reports `lobby` with seat `-1`. `leave` disconnects and cancels reconnect attempts.
 - `observe` returns your seat and hand, the four rivers, visible dora indicators (including ura once revealed), four scores, round details, and available controls. Seat indices are 0–3. A turn or latest river seat of `-1` means no such seat is indicated. Round details include the hand serial, dealer, turn, honba, and riichi sticks. Completed hands include the settlement and the final hand adds standings. The settlement reports `winning_tiles` and `tenpai_waits` keyed by seat for wins and revealed tenpai at draws, respectively. Opponents' hands and melds, including hands revealed by the desktop UI at settlement, stay outside the API. The wall, hidden indicators, player profiles, chat, and raw snapshots are also excluded.
 - `act` takes one listed action ID and its observation's `revision`. The host still checks turn, timing, and rule legality. An accepted API response queues the action. The bridge normally waits 450 ms before forwarding and shortens that pause near the decision deadline. If the decision ends during the pause, the queued action expires. Watch subsequent observations for the result. An outdated observation returns `stale_revision`, and a repeat on the same revision returns `action_pending`. Re-observe after either error.
 - Actions cover hand discard (`discard:<index>`), drawn tile discard (`discard:drawn`), riichi followed by a discard, tsumo, ron, chi, pon, the three kinds of kan, pass, and the nine-terminals abort. Chi and kan choices include the applicable tile codes. Riichi and win declarations follow the desktop rules for false declarations. The host controls advancement after settlement.
@@ -146,7 +145,7 @@ Tiles are shown with standard compact notation:
 
 ## Implemented
 
-- ENet LAN host/join for one to four human players, with room chat, bot seat filling, and client seat recovery.
+- ENet LAN host/join for seated players and spectators, with room chat, bot seat filling, and client reconnection.
 - Seat assignment.
 - 136-tile wall, shuffle, deal, draw, discard.
 - Hand state split into sorted `closed`, separate `drawn_tile`, `melds`, and `concealed_kans`.
@@ -180,5 +179,5 @@ Tiles are shown with standard compact notation:
 
 - The lobby starts from a random wall. It has no custom starting-hand editor.
 - Tsumo and ron are scored for the implemented yaku and rule options. The project does not aim to cover every ruleset or tournament settlement.
-- Clients receive their own concealed hand plus public table information. Opponents' concealed tiles, the remaining wall tiles, and unrevealed indicators are sent as hidden tiles. The host holds the full state and manages settlement and reconnects on the LAN. Each client receives a full, seat-specific snapshot on entry, reconnect, and at the start of a hand. Later updates send changes to that visible state on the same reliable, ordered channel. Each full snapshot starts a new synchronization epoch. The client ignores updates from older epochs and waits for a fresh full snapshot after reconnecting.
+- Seated clients receive their own concealed hand plus public table information. Desktop clients receive the hands shown at settlement. Desktop spectators can view all four hands. The remaining wall tiles and unrevealed indicators are masked for all remote clients. The host holds the full state and manages settlement and reconnects on the LAN. Each client receives a full snapshot for its role on entry, reconnect, and at the start of a hand. Later updates send changes to that visible state on the same reliable, ordered channel. Each full snapshot starts a new synchronization epoch. The client ignores updates from older epochs and waits for a fresh full snapshot after reconnecting.
 - The built-in export presets target Windows Desktop and macOS.
