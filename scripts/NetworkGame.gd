@@ -3363,12 +3363,14 @@ func _public_state_snapshot(agent_view := false, reveal_all_hands := false) -> D
 	var states: Array = []
 	for seat in range(game_state.player_states.size()):
 		var state: Dictionary = game_state.player_states[seat]
-		if not reveal_all_hands and (agent_view or not _seat_hand_is_public(seat)):
+		if not reveal_all_hands:
 			state = state.duplicate()
-			state.closed = _hidden_tiles(state.get("closed", []).size())
-			state.drawn_tile = -2 if int(state.get("drawn_tile", -1)) != -1 else -1
-			if agent_view:
-				state.concealed_kans = state.concealed_kans.map(_public_concealed_kan)
+			if agent_view or not _seat_hand_is_public(seat):
+				state.closed = _hidden_tiles(state.closed.size())
+				state.drawn_tile = -2 if state.drawn_tile != -1 else -1
+			state.concealed_kans = state.concealed_kans.map(_public_concealed_kan)
+			state.erase("temporary_furiten")
+			state.erase("riichi_furiten")
 		states.append(state)
 	public_state.player_states = states
 	if game_state.get("hand_complete", false):

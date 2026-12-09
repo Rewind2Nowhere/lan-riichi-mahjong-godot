@@ -271,10 +271,9 @@ func _render_table_from_game() -> void:
 	var states: Array = NetworkGame.table_state().player_states
 	for seat in range(4):
 		var hand: Dictionary = states[seat]
-		var show_hand := _spectator_shows_hand(seat) or _is_public_winner(seat)
 		var closed_codes := _tile_codes_from_ints(hand.get("closed", []))
 		var drawn_code := _tile_code_or_empty(hand.get("drawn_tile", -1))
-		if NetworkGame.is_spectating() and not show_hand:
+		if not _shows_hand_faces(seat):
 			closed_codes.fill("back")
 			if not drawn_code.is_empty():
 				drawn_code = "back"
@@ -314,7 +313,7 @@ func _add_hand(seat: int, codes: Array, drawn_code: String, state: Dictionary, s
 		_add_melds(seat, state, start, step, outward)
 		return
 	if _should_show_draw_hand(seat):
-		_add_laid_down_hand(seat, codes, drawn_code, start, step, face_outward, _is_draw_tenpai(seat) or _spectator_shows_hand(seat), not drawn_code.is_empty())
+		_add_laid_down_hand(seat, codes, drawn_code, start, step, face_outward, _shows_hand_faces(seat), not drawn_code.is_empty())
 		_add_melds(seat, state, start, step, outward)
 		return
 	for i in range(codes.size()):
@@ -354,10 +353,9 @@ func _standing_display_code(code) -> String:
 	return "hidden" if str(code) == "back" else str(code)
 
 
-func _is_public_winner(seat: int) -> bool:
-	var state := NetworkGame.table_state()
-	return state.get("hand_complete", false) and state.get("win_type", "") in ["ron", "tsumo"] \
-		and state.get("winner_seats", []).has(seat)
+func _shows_hand_faces(seat: int) -> bool:
+	return seat == NetworkGame.get_my_seat() or _spectator_shows_hand(seat) \
+		or _should_lay_down_hand(seat) or (_should_show_draw_hand(seat) and _is_draw_tenpai(seat))
 
 
 func _should_lay_down_hand(seat: int) -> bool:
@@ -472,10 +470,11 @@ func _add_meld(seat: int, meld: Dictionary, concealed: bool, hand_start: Vector3
 	var called_index := -1 if concealed else _called_tile_index(seat, int(meld.get("from", -1)), tile_codes.size())
 	var is_added_kan := str(meld.get("type", "")) == "added_kan"
 	var visible_count := 3 if is_added_kan else tile_codes.size()
+	var hide_kan_ends := concealed and not _spectator_shows_hand(seat)
 	var called_tile_position := Vector3.ZERO
 	var called_tile_rotation := base_rotation
 	for i in range(visible_count):
-		var code: String = "back" if concealed and (i == 0 or i == tile_codes.size() - 1) else str(tile_codes[i])
+		var code: String = "back" if hide_kan_ends and (i == 0 or i == tile_codes.size() - 1) else str(tile_codes[i])
 		var is_called := i == called_index
 		var tile_rotation := base_rotation + (90.0 if is_called else 0.0)
 		var tile_position := base + rightward * (i * MELD_TILE_SPACING)

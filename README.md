@@ -15,10 +15,10 @@ The default port is UDP `42424`. Use the same project version on the host and cl
 ## Spectating
 
 1. Click **Host** to open a room. Participants with no assigned seat, including the host, enter spectator mode when the host starts the game. Leaving all four seats empty starts a match between four bots.
-2. Use the arrows beside the nearest hand to switch seats. **Show All Hands** turns the other three hands toward the center. **Show Viewed Hand Only** restores the single-hand view. Winning hands are face up at settlement in either view.
+2. Use the arrows beside the nearest hand to switch seats. **Show All Hands** turns the other three hands toward the center. **Show Viewed Hand Only** restores the single-hand view. Winning hands and hands revealed for tenpai at a draw are face up at settlement in either view.
 3. Use **View Table** or **View Results** to switch between the table and settlement. The host can advance with **Next Hand**, whether seated or spectating. The settlement countdown also advances automatically.
 
-Desktop spectators receive the four hands for viewing. The Agent API exposes only the caller's own hand and allowed public information. Unseated Agents can follow public play and settlement without an action list.
+Desktop spectators can view all four hands and the concealed-kan tiles that are usually face down. The wall order and unrevealed indicators remain hidden in spectator mode. The Agent API exposes only the caller's own hand and allowed public information. Unseated Agents can follow public play and settlement without an action list.
 
 ## Agent API
 

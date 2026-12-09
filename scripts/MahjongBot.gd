@@ -101,8 +101,11 @@ func unseen_tiles(own_tiles: Array, table: Dictionary) -> PackedInt32Array:
 	for river in table.discards:
 		_subtract_tiles(remaining, river)
 	for player in table.player_states:
-		for group in player.melds + player.concealed_kans:
+		for group in player.melds:
 			_subtract_tiles(remaining, group.tiles)
+		for group in player.concealed_kans:
+			# The two visible tiles establish the base tile of all four copies.
+			remaining[MahjongRules.base_tile(group.tiles[1])] -= group.tiles.size()
 	# During chankan the exposed tile is in neither the river nor a meld.
 	if table.get("robbed_kan", false):
 		_subtract_tiles(remaining, [table.last_discard])
