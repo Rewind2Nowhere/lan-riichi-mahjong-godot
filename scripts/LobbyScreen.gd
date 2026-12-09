@@ -15,6 +15,7 @@ var initial_points_spin: SpinBox
 var decision_seconds_spin: SpinBox
 var reserve_seconds_spin: SpinBox
 var game_length_option: OptionButton
+var final_dealer_stop_check: CheckBox
 var tobi_check: CheckBox
 var open_tanyao_check: CheckBox
 var han_constraint_option: OptionButton
@@ -326,6 +327,8 @@ func _build_rules_card(parent: VBoxContainer) -> void:
 	toggles.add_theme_constant_override("v_separation", 0)
 	rules_root.add_child(toggles)
 
+	final_dealer_stop_check = _check(toggles, "Final dealer stops in first", true)
+	final_dealer_stop_check.tooltip_text = "In East 4 (Tonpuu) or South 4 (Hanchan), finish the match if the dealer would repeat and is in first after settlement."
 	tobi_check = _check(toggles, "Tobi", true)
 	open_tanyao_check = _check(toggles, "Open tanyao", true)
 	head_bump_check = _check(toggles, "Head bump", false)
@@ -373,6 +376,7 @@ func _build_rules_card(parent: VBoxContainer) -> void:
 		decision_seconds_spin,
 		reserve_seconds_spin,
 		game_length_option,
+		final_dealer_stop_check,
 		tobi_check,
 		open_tanyao_check,
 		han_constraint_option,
@@ -979,6 +983,7 @@ func _rules_from_ui() -> Dictionary:
 		"decision_seconds": int(decision_seconds_spin.value),
 		"reserve_seconds": int(reserve_seconds_spin.value),
 		"game_length": str(_selected_metadata(game_length_option)),
+		"final_dealer_stop": final_dealer_stop_check.button_pressed,
 		"tobi": tobi_check.button_pressed,
 		"open_tanyao": open_tanyao_check.button_pressed,
 		"han_constraint": str(_selected_metadata(han_constraint_option)),

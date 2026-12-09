@@ -1618,10 +1618,7 @@ func _set_exhaustive_draw_result() -> void:
 	_apply_exhaustive_draw_payments(tenpai_seats)
 	_record_draw_tenpai(tenpai_seats)
 	game_state.hand_result_reason = "The live wall is exhausted."
-	var dealer_failed_on_final: bool = not dealer_tenpai and _is_final_hand()
 	_advance_hand_position(dealer_tenpai, true)
-	if dealer_failed_on_final and int(game_state.get("riichi_sticks", 0)) > 0:
-		_award_riichi_sticks_to_top_score()
 	_check_tobi_end()
 	game_state.turn_seat = -1
 	game_state.winner_seat = -1
@@ -1645,8 +1642,6 @@ func _set_abortive_draw_result(reason: String, dealer_repeats: bool = true) -> v
 	if game_state.get("hand_complete", false):
 		return
 	_advance_hand_position(dealer_repeats, true)
-	if game_state.get("game_over", false):
-		_award_riichi_sticks_to_top_score()
 	game_state.turn_seat = -1
 	game_state.winner_seat = -1
 	game_state.hand_complete = true
@@ -1739,11 +1734,8 @@ func _settle_nagashi_mangan() -> bool:
 		game_state.hand_result_reason = "Nagashi Mangan is counted as a draw."
 		var tenpai_seats := _tenpai_seats()
 		var dealer_tenpai := tenpai_seats.has(dealer)
-		var ends_match := not dealer_tenpai and _is_final_hand()
 		_record_draw_tenpai(tenpai_seats)
 		_advance_hand_position(dealer_tenpai, true)
-		if ends_match:
-			_award_riichi_sticks_to_top_score()
 		_check_tobi_end()
 		game_state.turn_seat = -1
 		game_state.winner_seat = -1
@@ -1930,13 +1922,22 @@ func _pay_riichi_stick(seat: int) -> void:
 
 
 func _advance_hand_position(dealer_repeats: bool, carry_honba: bool = false) -> void:
+	if dealer_repeats and _is_final_hand() and current_rules().get("final_dealer_stop", true):
+		if _placement_for_seat(game_state.dealer_seat, game_state.scores) == 1:
+			_finish_match()
+			return
 	game_state.honba = int(game_state.get("honba", 0)) + 1 if dealer_repeats or carry_honba else 0
 	if dealer_repeats:
 		return
 	game_state.hand_number = int(game_state.get("hand_number", 0)) + 1
 	game_state.dealer_seat = (int(game_state.get("dealer_seat", 0)) + 1) % MAX_PLAYERS
 	if int(game_state.hand_number) >= _max_hand_number(current_rules()):
-		game_state.game_over = true
+		_finish_match()
+
+
+func _finish_match() -> void:
+	game_state.game_over = true
+	_award_riichi_sticks_to_top_score()
 
 
 func _next_hand_message() -> String:
@@ -2689,6 +2690,7 @@ func _default_rules() -> Dictionary:
 		"decision_seconds": 5,
 		"reserve_seconds": 20,
 		"game_length": "tonpuu",
+		"final_dealer_stop": true,
 		"tobi": true,
 		"open_tanyao": true,
 		"han_constraint": "1",
@@ -2721,6 +2723,7 @@ func _normalized_rules(rules: Dictionary) -> Dictionary:
 	normalized.decision_seconds = clampi(int(normalized.decision_seconds), 5, 60)
 	normalized.reserve_seconds = clampi(int(normalized.reserve_seconds), 10, 300)
 	normalized.game_length = "hanchan" if str(normalized.get("game_length", "tonpuu")) == "hanchan" else "tonpuu"
+	normalized.final_dealer_stop = bool(normalized.get("final_dealer_stop", true))
 	normalized.tobi = bool(normalized.get("tobi", true))
 	normalized.open_tanyao = bool(normalized.get("open_tanyao", true))
 	var constraint: String = str(normalized.get("han_constraint", "1"))

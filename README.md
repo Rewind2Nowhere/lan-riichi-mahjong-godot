@@ -67,6 +67,8 @@ The current table scene uses `res://assets/tile_faces.jpeg` for tile faces. The 
 
 ## Rule Settings
 
+**Final dealer stops in first** is enabled by default. In East 4 of Tonpuu or South 4 of Hanchan, the match ends if the dealer would repeat after a win or draw and ranks first after point transfers. The usual ranking order breaks ties. Remaining riichi sticks are awarded at match end. Switch the option off to keep the usual dealer repeats in the final hand.
+
 - Decision clock: default 5 seconds per decision plus a 20-second reserve for each player that resets at the start of every hand. The host can set 5–60 seconds per decision and 10–300 seconds of reserve in the lobby. The `Pass` button shows both remaining times after a draw or during a call. On your own draw it discards that tile. Running out of time passes on calls, discards the drawn tile on your turn, or discards the first permitted tile after chi or pon.
 
 The main screen includes host-side rule settings. In a LAN game, the in-hand rule set is copied from the host when the host starts the game and is synchronized to all clients through `game_state.rules`.
