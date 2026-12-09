@@ -23,6 +23,8 @@ const RIVER_ROW_SPACING := 0.62
 const CAMERA_HEIGHT := 8.5
 const CAMERA_DISTANCE := 10.0
 const CAMERA_FOV := 44.0
+const TOUCH_SELECTION_NONE := -2
+const TOUCH_CONTROL_HEIGHT := 72.0
 # Give the inward-facing tiles enough clearance behind the two-high wall.
 const SPECTATOR_HAND_CLEARANCE := 0.50
 
@@ -49,6 +51,11 @@ var tile_count := 0
 var reusable_tiles := {}
 var pass_timer_label: Label3D
 var pass_display_deadline := 0
+var touch_controls := OS.has_feature("android")
+var touch_controls_root: Control
+var touch_pass_button: Button
+var touch_selected_index := TOUCH_SELECTION_NONE
+var touch_selection_generation := -1
 
 var table_camera: Camera3D
 var spectator_seat := 0
@@ -57,7 +64,7 @@ var spectator_all_hands := false
 
 func _ready() -> void:
 	atlas_image = _load_atlas_image()
-	white_body_material = _make_material(Color(0.82, 0.81, 0.77), null)
+	white_body_material = _make_material(Color(0.785, 0.775, 0.735), null)
 	bamboo_body_material = _make_material(Color(0.74, 0.64, 0.38), null)
 	riichi_stick_material = _make_material(Color(0.96, 0.96, 0.92), null)
 	riichi_dot_material = _make_material(Color(0.78, 0.04, 0.03), null)
@@ -70,6 +77,14 @@ func _ready() -> void:
 	tile_root = Node3D.new()
 	tile_root.name = "Tiles"
 	add_child(tile_root)
+	if touch_controls:
+		var layer := CanvasLayer.new()
+		layer.layer = 0
+		add_child(layer)
+		touch_controls_root = Control.new()
+		touch_controls_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		layer.add_child(touch_controls_root)
+		touch_controls_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	NetworkGame.state_changed.connect(_refresh_from_game)
 	NetworkGame.lobby_changed.connect(_refresh_from_game)
 	get_viewport().size_changed.connect(_refresh_from_game)
@@ -77,12 +92,15 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	if not is_instance_valid(pass_timer_label):
+	if not is_instance_valid(pass_timer_label) and not is_instance_valid(touch_pass_button):
 		return
 	var now := Time.get_ticks_msec()
 	if now >= pass_display_deadline:
 		pass_display_deadline = now + 100
-		pass_timer_label.text = _pass_button_text()
+		if is_instance_valid(pass_timer_label):
+			pass_timer_label.text = _pass_button_text()
+		if is_instance_valid(touch_pass_button):
+			touch_pass_button.text = _pass_button_text()
 
 
 func _pass_button_text() -> String:
@@ -189,6 +207,9 @@ func _create_camera() -> void:
 
 
 func _refresh_from_game() -> void:
+	var generation := _touch_decision_generation()
+	if generation != touch_selection_generation or touch_selected_index != TOUCH_SELECTION_NONE and not NetworkGame.can_discard_tile_index(touch_selected_index):
+		touch_selected_index = TOUCH_SELECTION_NONE
 	_update_camera_for_view()
 	_rebuild_wind_disc_labels()
 	_render_table_from_game()
@@ -225,6 +246,9 @@ func _add_spectator_controls() -> void:
 	var outward: Vector3 = layout.outward
 	var center: Vector3 = layout.start + layout.step * 6.0
 	center.y = 0.16
+	if touch_controls:
+		_add_touch_spectator_controls(center, row_dir)
+		return
 	var rotation := _flat_rotation_for_outward(outward)
 	var arrow_x := 3.8
 	var center_screen := table_camera.unproject_position(center)
@@ -238,6 +262,57 @@ func _add_spectator_controls() -> void:
 	_add_table_action_label("→", _shift_spectator_view.bind(1), arrow_center + row_dir * arrow_x * arrow_scale, rotation, 0.70, 1.0)
 	var text := "Show Viewed Hand Only" if spectator_all_hands else "Show All Hands"
 	_add_table_action_label(text, _toggle_spectator_hands, center + outward * 0.82, rotation, 2.6, 1.0)
+
+
+func _add_touch_button(parent: Control, label: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = label
+	button.custom_minimum_size = Vector2(92.0, TOUCH_CONTROL_HEIGHT)
+	button.add_theme_font_size_override("font_size", 26)
+	button.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	button.pressed.connect(action)
+	parent.add_child(button)
+	return button
+
+
+func _add_touch_spectator_controls(center: Vector3, row_dir: Vector3) -> void:
+	var viewport_size := get_viewport().get_visible_rect().size
+	var left := _add_touch_button(touch_controls_root, "←", _shift_spectator_view.bind(-1))
+	var right := _add_touch_button(touch_controls_root, "→", _shift_spectator_view.bind(1))
+	for button in [left, right]:
+		button.add_theme_font_size_override("font_size", 38)
+		button.reset_size()
+	var left_at := table_camera.unproject_position(center - row_dir * 3.42)
+	var right_at := table_camera.unproject_position(center + row_dir * 3.9)
+	left.position = Vector2(maxf(12.0, left_at.x - left.size.x * 0.5), left_at.y - left.size.y * 0.5)
+	right.position = Vector2(minf(viewport_size.x - right.size.x - 12.0, right_at.x - right.size.x * 0.5), right_at.y - right.size.y * 0.5)
+	var text := "Show Viewed Hand Only" if spectator_all_hands else "Show All Hands"
+	var toggle := _add_touch_button(touch_controls_root, text, _toggle_spectator_hands)
+	toggle.reset_size()
+	toggle.position = Vector2((viewport_size.x - toggle.size.x) * 0.5, viewport_size.y - toggle.size.y - 8.0)
+
+
+func _add_touch_table_actions(actions: Array) -> void:
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 10)
+	touch_controls_root.add_child(row)
+	row.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	row.offset_top = -TOUCH_CONTROL_HEIGHT - 8.0
+	row.offset_bottom = -8.0
+	for action in actions:
+		var button := _add_touch_button(row, action.text, action.callable)
+		if action.text.begins_with("Pass"):
+			touch_pass_button = button
+
+
+func _touch_decision_generation() -> int:
+	return int(NetworkGame.table_state().get("decision_clock", {}).get("generation", -1))
+
+
+func _touch_tile_selected(seat: int, index: int) -> bool:
+	return touch_controls and seat == NetworkGame.get_my_seat() and touch_selected_index == index
 
 
 func _spectator_shows_hand(seat: int) -> bool:
@@ -261,6 +336,11 @@ func _has_active_game() -> bool:
 
 func _render_table_from_game() -> void:
 	pass_timer_label = null
+	touch_pass_button = null
+	if touch_controls_root != null:
+		for child in touch_controls_root.get_children():
+			touch_controls_root.remove_child(child)
+			child.queue_free()
 	_collect_reusable_tiles()
 	tile_count = 0
 	if not _has_active_game():
@@ -317,10 +397,10 @@ func _add_hand(seat: int, codes: Array, drawn_code: String, state: Dictionary, s
 		_add_melds(seat, state, start, step, outward)
 		return
 	for i in range(codes.size()):
-		var tile_root_node := _add_standing_tile(_standing_display_code(codes[i]), start + step * (12 - i), face_outward)
+		var tile_root_node := _add_standing_tile(_standing_display_code(codes[i]), start + step * (12 - i), face_outward, _touch_tile_selected(seat, i))
 		_add_discard_click_target(tile_root_node, seat, i)
 	if not drawn_code.is_empty():
-		var drawn_root := _add_standing_tile(_standing_display_code(drawn_code), start + step * (12 - codes.size() - 0.65), face_outward)
+		var drawn_root := _add_standing_tile(_standing_display_code(drawn_code), start + step * (12 - codes.size() - 0.65), face_outward, _touch_tile_selected(seat, -1))
 		_add_discard_click_target(drawn_root, seat, -1)
 	_add_melds(seat, state, start, step, outward)
 
@@ -334,7 +414,7 @@ func _add_discard_click_target(tile_node: Node3D, seat: int, tile_index: int) ->
 	area.input_ray_pickable = true
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = TILE_BODY_SIZE + Vector3(0.08, 0.08, 0.08)
+	box.size = Vector3(HAND_TILE_SPACING - 0.01, 0.56, 0.84) if touch_controls else TILE_BODY_SIZE + Vector3(0.08, 0.08, 0.08)
 	shape.shape = box
 	area.add_child(shape)
 	area.input_event.connect(_on_hand_tile_input.bind(tile_index))
@@ -346,6 +426,12 @@ func _on_hand_tile_input(_camera: Node, event: InputEvent, _position: Vector3, _
 		and event.button_index == MOUSE_BUTTON_LEFT \
 		and event.pressed \
 		and NetworkGame.can_discard_tile_index(tile_index):
+		if touch_controls and touch_selected_index != tile_index:
+			touch_selected_index = tile_index
+			touch_selection_generation = _touch_decision_generation()
+			_render_table_from_game()
+			return
+		touch_selected_index = TOUCH_SELECTION_NONE
 		NetworkGame.request_discard(tile_index)
 
 
@@ -762,6 +848,9 @@ func _add_table_action_labels() -> void:
 	var actions := _table_action_items()
 	if actions.is_empty():
 		return
+	if touch_controls:
+		_add_touch_table_actions(actions)
+		return
 	var seat := NetworkGame.get_my_seat()
 	if seat == -1:
 		seat = 0
@@ -1149,9 +1238,9 @@ func _add_tile(code: String, position: Vector3, y_rotation: float, mark := "") -
 	return tile
 
 
-func _add_standing_tile(code: String, position: Vector3, outward: Vector3) -> Node3D:
-	var tile := _take_tile(code)
-	tile.position = position
+func _add_standing_tile(code: String, position: Vector3, outward: Vector3, selected := false) -> Node3D:
+	var tile := _take_tile(code, "selected" if selected else "")
+	tile.position = position + (Vector3.UP * 0.14 if selected else Vector3.ZERO)
 	tile.basis = _standing_basis(outward)
 	return tile
 
@@ -1224,6 +1313,7 @@ func _cropped_texture_for_code(code: String) -> Texture2D:
 func _tile_mark_color(mark: String) -> Color:
 	match mark:
 		"latest": return Color(0.53, 0.88, 0.62)
+		"selected": return Color(0.99, 0.90, 0.61)
 		"win": return Color(0.98, 0.50, 0.50)
 		"blocked": return Color(0.39, 0.42, 0.44)
 	return Color(0.93, 0.92, 0.89)

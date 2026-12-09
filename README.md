@@ -10,7 +10,13 @@ A four-seat LAN riichi mahjong prototype built with Godot 4.6. It supports up to
 4. Click a tile to discard it. Available actions appear below your hand. Riichi and win declarations are still available when a false declaration can be made.
 5. Review the hand settlement at the end of each hand. It separates base payments, honba, riichi sticks, and other transfers, and shows what each payer paid for each win. The next hand starts automatically after 10 seconds. The host can advance earlier using `Next Hand`. Countdown and navigation remain visible when the settlement is hidden to view the table. The centered settlement panel includes each winner’s red winning tile. The last hand also shows the final standings, and each player can click `Return to Lobby` when ready.
 
-The default port is UDP `42424`. Use the same project version on the host and clients so they use the same state synchronization protocol and ENet compression settings. While a match is in progress, a bot takes over for a disconnected client. After an unexpected disconnection during a match, a client automatically retries the same room. It resumes the same match and role using its local device profile. Press Disconnect to cancel retries. New players can join when the room is idle or the current match ends. The lobby supports room chat and stores the player name and play statistics locally, and calculates M.Rating from those statistics.
+The default port is UDP `42424`. Use the same project version on the host and clients so they use the same state synchronization protocol and ENet compression settings. New arrivals automatically spectate during an ongoing match, including during hand settlement. The host can assign them a seat for the next match. While a match is in progress, a bot takes over for a disconnected client. After an unexpected disconnection during a match, a client automatically retries the same room. It resumes the same match and role using its local device profile. Press Disconnect to cancel retries. The lobby supports room chat and stores the player name and play statistics locally, and calculates M.Rating from those statistics.
+
+## Android
+
+Install the Android APK and open the app in landscape. The game keeps a 16:9 play area. Tap a tile to select it, then tap the same tile again to discard it. The action buttons and spectator arrows use larger touch targets.
+
+Android and Windows can join the same LAN room with matching versions. On either platform, enter the host device's LAN IP and UDP port. The default room port is 42424.
 
 ## Spectating
 
@@ -22,7 +28,7 @@ Desktop spectators can view all four hands and the concealed-kan tiles that are 
 
 ## Agent API
 
-Start a room normally and let the agent join before the host starts the match. Run the bridge from this project directory using Godot 4.6.x. Start one process per agent with a different local TCP port. Bridge clients use their own session identity and do not read or update the desktop play statistics.
+Start a room normally and let the agent join before the host starts the match if it needs a seat. Agents joining during a match receive the public spectator view. Run the bridge from this project directory using Godot 4.6.x. Start one process per agent with a different local TCP port. Bridge clients use their own session identity and do not read or update the desktop play statistics.
 
 ```powershell
 $env:MAHJONG_AGENT_TOKEN = python -c "import secrets; print(secrets.token_hex(32))"

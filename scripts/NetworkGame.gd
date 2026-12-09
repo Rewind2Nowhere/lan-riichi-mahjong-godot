@@ -780,15 +780,13 @@ func server_register_player(name: String, m_rating: int = 0, remote_device_id: S
 			_broadcast_state()
 			_flush_pending_stat_events(remote_device_id, sender)
 			return
-		if _match_in_progress() and not rejoin_spectator:
-			client_join_rejected.rpc_id(sender, "A match is in progress. Join after it ends.")
-			return
+		var spectating := _match_in_progress()
 		if rejoin_spectator:
 			agent_client = disconnected_spectators[remote_device_id]
 			disconnected_spectators.erase(remote_device_id)
-		else:
+		elif not spectating:
 			_remove_bots()
-		players[sender] = {"name": name, "seat": -1, "human": not rejoin_spectator, "spectating": rejoin_spectator,
+		players[sender] = {"name": name, "seat": -1, "human": not spectating, "spectating": spectating,
 			"agent_client": agent_client, "m_rating": max(0, m_rating), "device_id": remote_device_id}
 	_emit_log("%s joined." % name)
 	_broadcast_lobby()

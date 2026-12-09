@@ -265,6 +265,8 @@ func _build_room_card(parent: VBoxContainer) -> void:
 		var option := OptionButton.new()
 		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		option.fit_to_longest_item = false
+		if OS.has_feature("android"):
+			option.custom_minimum_size.y = 36
 		option.item_selected.connect(_on_seat_selected.bind(seat))
 		row.add_child(option)
 		seat_options.append(option)
@@ -567,6 +569,9 @@ func _make_port_edit() -> LineEdit:
 	var edit := LineEdit.new()
 	edit.text = str(NetworkGame.DEFAULT_PORT)
 	edit.placeholder_text = "Port"
+	if OS.has_feature("android"):
+		edit.select_all_on_focus = true
+		edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
 	edit.custom_minimum_size = Vector2(74, 24)
 	edit.max_length = 5
 	edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -580,6 +585,7 @@ func _make_join_host_edit() -> LineEdit:
 	var edit := LineEdit.new()
 	edit.text = "localhost"
 	edit.placeholder_text = "Domain or IP"
+	edit.select_all_on_focus = OS.has_feature("android")
 	edit.custom_minimum_size = Vector2(120, 24)
 	edit.add_theme_font_size_override("font_size", 13)
 	edit.text_changed.connect(func(text: String) -> void:
@@ -601,8 +607,8 @@ func _make_join_host_edit() -> LineEdit:
 
 
 func _compact_button(button: Button) -> void:
-	button.custom_minimum_size.y = 24
-	button.add_theme_font_size_override("font_size", 13)
+	button.custom_minimum_size.y = 42 if OS.has_feature("android") else 24
+	button.add_theme_font_size_override("font_size", 18 if OS.has_feature("android") else 13)
 	button.add_theme_constant_override("h_separation", 2)
 	button.add_theme_constant_override("icon_max_width", 0)
 
