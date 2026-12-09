@@ -29,15 +29,12 @@ var suukaikan_check: CheckBox
 var suucha_riichi_check: CheckBox
 var nagashi_mangan_check: CheckBox
 var yaku_checks := {}
+var host_spectate_check: CheckBox
 var host_button: Button
 var join_button: Button
 var start_game_button: Button
 var disconnect_button: Button
 var status_label: Label
-var table_status_label: Label
-var decision_clock_label: Label
-var discard_status_label: Label
-var clock_display_deadline := 0
 var settlement_panel: PanelContainer
 var settlement_toggle: Button
 var settlement_tray: HBoxContainer
@@ -45,6 +42,7 @@ var settlement_key := ""
 var settlement_open := false
 var dismissed_match_id := ""
 var room_label: Label
+var seat_options: Array[OptionButton] = []
 var play_data_grid: GridContainer
 var log_label: RichTextLabel
 var chat_edit: LineEdit
@@ -63,14 +61,8 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if not table_overlay_layer.visible:
 		return
-	if NetworkGame.game_state.has("settlement_ms"):
+	if NetworkGame.table_state().has("settlement_ms"):
 		settlement_panel.update_next_hand_time(NetworkGame.settlement_seconds_left())
-	var now := Time.get_ticks_msec()
-	if now < clock_display_deadline:
-		return
-	clock_display_deadline = now + 100
-	if table_status_label.visible:
-		_refresh_decision_clock_label()
 
 
 func _build_ui() -> void:
@@ -203,40 +195,6 @@ func _build_table_overlay() -> void:
 	table_overlay_layer.visible = false
 	add_child(table_overlay_layer)
 
-	var margin := MarginContainer.new()
-	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 18)
-	margin.add_theme_constant_override("margin_top", 14)
-	margin.add_theme_constant_override("margin_right", 18)
-	margin.add_theme_constant_override("margin_bottom", 14)
-	table_overlay_layer.add_child(margin)
-
-	var root := VBoxContainer.new()
-	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_theme_constant_override("separation", 8)
-	margin.add_child(root)
-
-	var row := HBoxContainer.new()
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_theme_constant_override("separation", 8)
-	root.add_child(row)
-
-	table_status_label = Label.new()
-	table_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	table_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	table_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	table_status_label.add_theme_color_override("font_color", Color.WHITE)
-	row.add_child(table_status_label)
-
-	discard_status_label = Label.new()
-	discard_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(discard_status_label)
-	decision_clock_label = Label.new()
-	decision_clock_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	decision_clock_label.add_theme_color_override("font_color", Color(0.72, 0.94, 0.90))
-	root.add_child(decision_clock_label)
-
-
 	settlement_panel = SETTLEMENT_PANEL.new()
 	table_overlay_layer.add_child(settlement_panel)
 	settlement_panel.set_anchor(SIDE_LEFT, 0.12)
@@ -292,10 +250,33 @@ func _build_info_card(parent: VBoxContainer) -> void:
 
 func _build_room_card(parent: VBoxContainer) -> void:
 	var card := _card(parent, "Room")
+	var seats := GridContainer.new()
+	seats.columns = 2
+	seats.add_theme_constant_override("h_separation", 10)
+	card.add_child(seats)
+	for seat in range(4):
+		var row := HBoxContainer.new()
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		seats.add_child(row)
+		var wind := Label.new()
+		wind.text = MahjongRules.SEAT_NAMES[seat]
+		wind.custom_minimum_size.x = 42
+		row.add_child(wind)
+		var option := OptionButton.new()
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		option.fit_to_longest_item = false
+		option.item_selected.connect(_on_seat_selected.bind(seat))
+		row.add_child(option)
+		seat_options.append(option)
+
 	room_label = Label.new()
 	room_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	room_label.add_theme_font_size_override("font_size", 14)
 	card.add_child(room_label)
+
+	host_spectate_check = CheckBox.new()
+	host_spectate_check.text = "Host as spectator"
+	card.add_child(host_spectate_check)
 
 
 func _build_log_card(parent: VBoxContainer) -> void:
@@ -798,7 +779,7 @@ func _refresh() -> void:
 
 
 func _should_show_table() -> bool:
-	var state: Dictionary = NetworkGame.game_state
+	var state: Dictionary = NetworkGame.table_state()
 	if not state.has("player_states"):
 		return false
 	return not state.get("game_over", false) or str(state.get("stats_match_id", "finished")) != dismissed_match_id
@@ -821,19 +802,17 @@ func _refresh_lobby_ui() -> void:
 	var busy := connected or reconnecting
 	var seat := NetworkGame.get_my_seat()
 	var seat_text := "Not seated" if seat == -1 else "%s seat" % MahjongRules.SEAT_NAMES[seat]
-	status_label.text = "%s. Your seat: %s. %s" % [
+	if NetworkGame.host_spectating:
+		seat_text = "Spectator host"
+	status_label.text = "%s. %s. %s" % [
 		"Reconnecting" if reconnecting else ("Connected" if connected else "Offline"),
 		seat_text,
-		NetworkGame.game_state.get("message", NetworkGame.last_error if not NetworkGame.last_error.is_empty() else "Host or join a LAN room.")
+		NetworkGame.table_state().get("message", NetworkGame.last_error if not NetworkGame.last_error.is_empty() else "Host or join a LAN room.")
 	]
 
-	var rows: Array[String] = []
-	for i in range(4):
-		rows.append("%s: %s" % [MahjongRules.SEAT_NAMES[i], NetworkGame.get_seat_name(i)])
-	rows.append("")
-	rows.append("Empty seats will be filled by strategy bots when the game starts.")
-	room_label.text = "\n".join(rows)
+	_refresh_seat_options()
 
+	host_spectate_check.disabled = busy
 	host_button.disabled = busy
 	join_button.disabled = busy
 	disconnect_button.disabled = not busy
@@ -843,13 +822,46 @@ func _refresh_lobby_ui() -> void:
 	start_game_button.disabled = not NetworkGame.can_start_game()
 	if chat_edit != null:
 		chat_edit.editable = connected and not reconnecting
-	var is_host := connected and multiplayer.is_server()
-	var settings_editable := (not connected and not NetworkGame.is_reconnecting()) or (is_host and NetworkGame.can_start_game())
+	var settings_editable := not busy or NetworkGame.can_configure_room()
 	_set_host_settings_enabled(settings_editable)
 
 
+func _refresh_seat_options() -> void:
+	var editable := NetworkGame.can_configure_room()
+	var waiting := PackedStringArray()
+	for player in NetworkGame.players.values():
+		if player.seat < 0:
+			waiting.append(player.name)
+	for seat in range(seat_options.size()):
+		var option := seat_options[seat]
+		option.clear()
+		option.disabled = not editable
+		if not editable:
+			option.add_item(NetworkGame.get_seat_name(seat))
+			continue
+		option.add_item("Empty (Bot)")
+		option.set_item_metadata(0, 0)
+		var selection := 0
+		for id in NetworkGame.players:
+			var player: Dictionary = NetworkGame.players[id]
+			if player.get("bot", false):
+				continue
+			var index := option.item_count
+			option.add_item(player.name if id != 1 else "%s (Host)" % player.name)
+			option.set_item_metadata(index, id)
+			if player.seat == seat:
+				selection = index
+		option.select(selection)
+	room_label.text = "Waiting for a seat: %s" % ", ".join(waiting) if not waiting.is_empty() else (
+		"Empty seats are filled by bots." if editable else "The host assigns seats.")
+
+
+func _on_seat_selected(index: int, seat: int) -> void:
+	NetworkGame.assign_seat(seat, seat_options[seat].get_item_metadata(index))
+
+
 func _refresh_table_overlay() -> void:
-	var game: Dictionary = NetworkGame.game_state
+	var game: Dictionary = NetworkGame.table_state()
 	var finished: bool = game.get("hand_complete", false)
 	var new_key := "%s/%d" % [str(game.get("stats_match_id", "")), int(game.get("hand_serial", 0))]
 	if new_key != settlement_key:
@@ -866,44 +878,6 @@ func _refresh_table_overlay() -> void:
 	if finished:
 		settlement_panel.update_next_hand_time(NetworkGame.settlement_seconds_left())
 
-	table_status_label.visible = not settlement_panel.visible
-	var prompt := ""
-	if not finished:
-		if NetworkGame.is_my_turn():
-			prompt = "Your turn"
-			var hand := NetworkGame.my_state()
-			if hand.get("riichi_pending", false):
-				var waits: Array = MahjongRules.winning_tiles_for_player_state(hand)
-				prompt = "Riichi · no waits yet" if waits.is_empty() else "Riichi · Waits: %s" % MahjongRules.tiles_to_text(waits)
-		elif NetworkGame.can_pass_claim():
-			prompt = "Call or pass"
-		elif int(game.get("turn_seat", -1)) >= 0:
-			prompt = "%s to play" % NetworkGame.get_seat_display_name(game.turn_seat)
-	table_status_label.text = "%s  ·  %s" % [NetworkGame.displayed_round_label(), prompt] if not prompt.is_empty() else NetworkGame.displayed_round_label()
-
-	var discard: Dictionary = game.get("discard_event", {})
-	discard_status_label.visible = not finished and not discard.is_empty()
-	if discard_status_label.visible:
-		var kind := "Tsumogiri" if discard.from_draw else "Tedashi"
-		discard_status_label.text = "%s · %s · %s" % [
-			MahjongRules.SEAT_NAMES[discard.seat], MahjongRules.tile_name(discard.tile), kind
-		]
-	_refresh_decision_clock_label()
-
-
-func _refresh_decision_clock_label() -> void:
-	var times := NetworkGame.visible_decision_times()
-	var active := PackedStringArray()
-	var mine := NetworkGame.get_my_seat()
-	for seat in range(times.size()):
-		var clock: Dictionary = times[seat]
-		if clock.active:
-			var name_text: String = "You" if seat == mine else MahjongRules.SEAT_NAMES[seat]
-			active.append("%s %d + %d s" % [name_text, ceili(clock.free_ms / 1000.0), ceili(clock.reserve_ms / 1000.0)])
-	decision_clock_label.visible = not active.is_empty() and table_status_label.visible
-	if decision_clock_label.visible:
-		decision_clock_label.text = "Time · " + "    ".join(active)
-
 
 func _toggle_settlement() -> void:
 	settlement_open = not settlement_open
@@ -911,8 +885,8 @@ func _toggle_settlement() -> void:
 
 
 func _continue_after_settlement() -> void:
-	if NetworkGame.game_state.get("game_over", false):
-		dismissed_match_id = str(NetworkGame.game_state.get("stats_match_id", "finished"))
+	if NetworkGame.table_state().get("game_over", false):
+		dismissed_match_id = str(NetworkGame.table_state().get("stats_match_id", "finished"))
 		_refresh()
 	elif NetworkGame.can_start_next_hand():
 		NetworkGame.start_next_hand()
@@ -940,7 +914,7 @@ func _on_host_pressed() -> void:
 	_save_profile_id()
 	NetworkGame.set_pending_rules(_rules_from_ui())
 	_normalize_port_edit(host_port_edit)
-	if not NetworkGame.host_game(name_edit.text, _port_from_edit(host_port_edit)):
+	if not NetworkGame.host_game(name_edit.text, _port_from_edit(host_port_edit), host_spectate_check.button_pressed):
 		_append_log(NetworkGame.last_error)
 	_refresh()
 
@@ -991,8 +965,7 @@ func _selected_metadata(option: OptionButton):
 func _on_nagashi_mangan_toggled(enabled: bool) -> void:
 	if nagashi_mangan_mode_option != null:
 		var connected := NetworkGame.is_network_active()
-		var is_host := connected and multiplayer.is_server()
-		var settings_editable := (not connected and not NetworkGame.is_reconnecting()) or (is_host and NetworkGame.can_start_game())
+		var settings_editable := (not connected and not NetworkGame.is_reconnecting()) or NetworkGame.can_configure_room()
 		nagashi_mangan_mode_option.disabled = not enabled or not settings_editable
 
 

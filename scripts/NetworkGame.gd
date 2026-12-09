@@ -22,8 +22,11 @@ const SELECTABLE_YAKU_NAMES = preload("res://scripts/MahjongRules.gd").SELECTABL
 
 var player_name := "Player"
 var local_device_id := ""
+var local_stats_enabled := true
 var players := {}
 var game_state := {}
+var host_spectating := false
+var spectator_table_state := {}
 var last_error := ""
 var pending_rules := _default_rules()
 var recorded_stat_hands := {}
@@ -111,7 +114,7 @@ func _load_or_create_device_id() -> String:
 	return detected
 
 
-func host_game(name: String, port: int = DEFAULT_PORT) -> bool:
+func host_game(name: String, port: int = DEFAULT_PORT, spectate := false) -> bool:
 	close_connection()
 	player_name = name.strip_edges()
 	if player_name.is_empty():
@@ -120,14 +123,16 @@ func host_game(name: String, port: int = DEFAULT_PORT) -> bool:
 		last_error = "Host failed. Port %d is already in use." % port
 		return false
 	var peer := ENetMultiplayerPeer.new()
-	var error := peer.create_server(port, MAX_PLAYERS - 1)
+	var error := peer.create_server(port, MAX_PLAYERS if spectate else MAX_PLAYERS - 1)
 	if error != OK:
 		last_error = "Host failed. Port %d may be busy." % port
 		return false
 	peer.get_host().compress(ENetConnection.COMPRESS_FASTLZ)
 	multiplayer.multiplayer_peer = peer
 	_reset_lobby()
-	players[1] = {"name": player_name, "seat": 0, "human": true, "m_rating": current_m_rating(), "device_id": device_id()}
+	host_spectating = spectate
+	if not host_spectating:
+		players[1] = {"name": player_name, "seat": -1, "human": true, "m_rating": current_m_rating(), "device_id": device_id()}
 	_emit_log("Room created on port %d." % port)
 	lobby_changed.emit()
 	return true
@@ -192,6 +197,8 @@ func _clear_network_session() -> void:
 	if not reconnecting:
 		received_snapshot_epoch = 0
 	game_state = {}
+	host_spectating = false
+	spectator_table_state = {}
 	pending_stat_events = {}
 	lobby_changed.emit()
 	state_changed.emit()
@@ -215,11 +222,39 @@ func _on_reconnect_timer() -> void:
 	reconnect_timer.start(RECONNECT_ATTEMPT_TIMEOUT)
 
 
+func can_configure_room() -> bool:
+	return is_network_active() and multiplayer.is_server() and not _match_in_progress()
+
+
 func can_start_game() -> bool:
-	return is_network_active() \
-		and multiplayer.is_server() \
-		and _human_player_count() >= 1 \
-		and not _match_in_progress()
+	return can_configure_room() and _human_player_count() >= 1 and not players.values().any(
+		func(player): return not player.get("bot", false) and player.seat < 0)
+
+
+func assign_seat(seat: int, peer_id: int) -> bool:
+	if not can_configure_room() or seat < 0 or seat >= MAX_PLAYERS:
+		return false
+	if peer_id != 0 and (not players.has(peer_id) or players[peer_id].get("bot", false)):
+		return false
+	var former_seat: int = players[peer_id].seat if peer_id != 0 else -1
+	if former_seat == seat:
+		return true
+	if game_state.get("game_over", false):
+		game_state = {}
+		_remove_bots()
+		_broadcast_state()
+	for id in players:
+		if players[id].seat == seat:
+			players[id].seat = former_seat
+			break
+	if peer_id != 0:
+		players[peer_id].seat = seat
+	_broadcast_lobby()
+	return true
+
+
+func table_state() -> Dictionary:
+	return spectator_table_state if host_spectating else game_state
 
 
 func can_start_next_hand() -> bool:
@@ -284,18 +319,14 @@ func final_seat_order(scores: Array) -> Array:
 
 func start_game() -> void:
 	if not can_start_game():
-		_emit_log("Need at least 1 player to start.")
+		_emit_log("Assign a seat to each player before starting.")
 		return
 	var active_rules: Dictionary = _normalized_rules(pending_rules)
 	var human_count_at_start := _human_player_count()
-	var single_player := human_count_at_start == 1
+	var single_player := not host_spectating and human_count_at_start == 1
 	_remove_bots()
-	if single_player:
-		players[1].seat = 0
 	_mark_current_humans_for_stats()
 	_fill_empty_seats_with_bots()
-	if not single_player:
-		_randomize_match_seats()
 	var match_player_ratings := _match_player_ratings()
 	var match_player_devices := _match_player_devices()
 	game_state = {
@@ -554,13 +585,12 @@ func send_chat(message: String) -> void:
 		server_receive_chat.rpc_id(1, text)
 
 
+func is_local_player_registered() -> bool:
+	return is_network_active() and players.has(multiplayer.get_unique_id())
+
+
 func get_my_seat() -> int:
-	if not is_network_active():
-		return -1
-	var id: int = multiplayer.get_unique_id()
-	if players.has(id):
-		return players[id].seat
-	return -1
+	return players[multiplayer.get_unique_id()].seat if is_local_player_registered() else -1
 
 
 func get_seat_name(seat: int) -> String:
@@ -584,7 +614,9 @@ func get_seat_display_name(seat: int) -> String:
 
 
 func is_my_turn() -> bool:
-	return game_state.has("turn_seat") and game_state.turn_seat == get_my_seat() and game_state.winner_seat == -1
+	var seat := get_my_seat()
+	return seat >= 0 and game_state.get("turn_seat", -1) == seat \
+		and not game_state.get("hand_complete", false) and game_state.winner_seat == -1
 
 
 func can_pass_claim() -> bool:
@@ -718,7 +750,7 @@ func server_register_player(name: String, m_rating: int = 0, remote_device_id: S
 	else:
 		sent_state_by_peer.erase(sender)
 		sent_snapshot_epoch.erase(sender)
-		var reclaimed_id := _disconnected_player_id_for_device(remote_device_id, seat_to_resume)
+		var reclaimed_id := _disconnected_player_id_for_device(remote_device_id, seat_to_resume) if _match_in_progress() else 0
 		if reclaimed_id != 0:
 			var reclaimed: Dictionary = players[reclaimed_id]
 			players.erase(reclaimed_id)
@@ -742,7 +774,7 @@ func server_register_player(name: String, m_rating: int = 0, remote_device_id: S
 			client_join_rejected.rpc_id(sender, "The room is full.")
 			return
 		_remove_bots()
-		players[sender] = {"name": name, "seat": _first_free_seat(), "human": true, "m_rating": max(0, m_rating), "device_id": remote_device_id}
+		players[sender] = {"name": name, "seat": -1, "human": true, "m_rating": max(0, m_rating), "device_id": remote_device_id}
 	_emit_log("%s joined." % name)
 	_broadcast_lobby()
 	if game_state.has("started"):
@@ -2439,21 +2471,6 @@ func _fill_empty_seats_with_bots() -> void:
 		}
 
 
-func _randomize_match_seats() -> void:
-	var ids: Array = players.keys()
-	if ids.size() <= 1:
-		return
-	var rng := RandomNumberGenerator.new()
-	rng.randomize()
-	for i in range(ids.size() - 1, 0, -1):
-		var swap_index := rng.randi_range(0, i)
-		var temp = ids[i]
-		ids[i] = ids[swap_index]
-		ids[swap_index] = temp
-	for i in range(min(ids.size(), MAX_PLAYERS)):
-		players[ids[i]].seat = i
-
-
 func _remove_from_state_closed(state: Dictionary, tiles: Array) -> void:
 	var combined: Array = MahjongRules.state_closed_tiles(state)
 	combined = MahjongRules.remove_tiles_once(combined, tiles)
@@ -2716,18 +2733,6 @@ func _initial_scores(rules: Dictionary) -> Array:
 	for _seat in range(MAX_PLAYERS):
 		scores.append(int(rules.get("initial_points", 25000)))
 	return scores
-
-
-func _first_free_seat() -> int:
-	for seat in range(MAX_PLAYERS):
-		var used := false
-		for id in players:
-			if players[id].seat == seat:
-				used = true
-				break
-		if not used:
-			return seat
-	return -1
 
 
 func _match_in_progress() -> bool:
@@ -3014,6 +3019,8 @@ func _flush_pending_stat_events(remote_device_id: String, peer_id: int) -> void:
 
 
 func _apply_stats_delta(delta: Dictionary) -> void:
+	if not local_stats_enabled:
+		return
 	var stats := _load_stats()
 	for key in delta:
 		if key == "yaku_counts":
@@ -3115,9 +3122,11 @@ func _sum_versus_entries(entries: Array) -> int:
 
 
 func _load_stats() -> Dictionary:
+	var stats := _default_stats()
+	if not local_stats_enabled:
+		return stats
 	var config := ConfigFile.new()
 	config.load(STATS_PATH)
-	var stats := _default_stats()
 	for key in stats:
 		if key == "yaku_counts":
 			stats[key] = config.get_value("stats", key, {})
@@ -3233,6 +3242,8 @@ func _broadcast_state() -> void:
 		return
 	_refresh_decision_clocks()
 	_refresh_settlement_timer()
+	if host_spectating:
+		spectator_table_state = _public_state_snapshot()
 	state_changed.emit()
 	_maybe_record_stats_from_state()
 	var public_state := {}
@@ -3240,9 +3251,12 @@ func _broadcast_state() -> void:
 		var peer_id := int(id)
 		if peer_id == 1 or peer_id < 0:
 			continue
-		if public_state.is_empty():
-			public_state = _public_state_snapshot()
 		var seat: int = players[peer_id].seat
+		if seat < 0 and game_state.has("player_states"):
+			continue
+		if public_state.is_empty():
+			# Seated clients in an observation room receive only their own concealed tiles.
+			public_state = _public_state_snapshot(not host_spectating)
 		_send_state_update(peer_id, _snapshot_for_seat(public_state, seat))
 
 
@@ -3303,7 +3317,7 @@ func _snapshot_for_seat(public_state: Dictionary, seat: int) -> Dictionary:
 	return snapshot
 
 
-func _public_state_snapshot() -> Dictionary:
+func _public_state_snapshot(reveal_settlement_hands := true) -> Dictionary:
 	# Only the per-recipient hand differs. RPC serializes this view before it returns.
 	var public_state := game_state.duplicate()
 	if not public_state.has("player_states"):
@@ -3311,12 +3325,14 @@ func _public_state_snapshot() -> Dictionary:
 	var states: Array = []
 	for seat in range(game_state.player_states.size()):
 		var state: Dictionary = game_state.player_states[seat]
-		if not _seat_hand_is_public(seat):
+		if not reveal_settlement_hands or not _seat_hand_is_public(seat):
 			state = state.duplicate()
 			state.closed = _hidden_tiles(state.get("closed", []).size())
 			state.drawn_tile = -2 if int(state.get("drawn_tile", -1)) != -1 else -1
 		states.append(state)
 	public_state.player_states = states
+	if host_spectating and not game_state.get("pending_chi", {}).is_empty():
+		public_state.pending_chi = {"seat": game_state.pending_chi.seat}
 	public_state.wall = _hidden_tiles(game_state.get("wall", []).size())
 	public_state.rinshan_tiles = _hidden_tiles(game_state.get("rinshan_tiles", []).size())
 	public_state.dead_wall_fill = _hidden_tiles(game_state.get("dead_wall_fill", []).size())

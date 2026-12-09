@@ -6,11 +6,56 @@ A four-seat LAN riichi mahjong prototype built with Godot 4.6. It supports one t
 
 1. Open the project with Godot 4.6.x and run the main scene.
 2. One player clicks `Host`. Other players enter the host's LAN address and port and click `Join`. Use `localhost` for another instance on the same computer.
-3. The host sets the rules and clicks `Start Game`. A host can start alone, or wait for other players. Each empty seat is filled by a bot.
+3. In the **Room** card, the host assigns every connected player to an East, South, West, or North seat. The host sets the rules and clicks `Start Game`. Each empty seat is filled by a bot.
 4. Click a tile to discard it. Available actions appear below your hand. Riichi and win declarations are still available when a false declaration can be made.
 5. Review the hand settlement at the end of each hand. It separates base payments, honba, riichi sticks, and other transfers, and shows what each payer paid for each win. The next hand starts automatically after 10 seconds. The host can advance earlier using `Next Hand`. Countdown and navigation remain visible when the settlement is hidden to view the table. The centered settlement panel includes each winner’s red winning tile. The last hand also shows the final standings, and each player can click `Return to Lobby` when ready.
 
 The default port is UDP `42424`. Use the same project version on the host and clients so they use the same state synchronization protocol and ENet compression settings. While a match is in progress, a bot takes over for a disconnected client. After an unexpected disconnection during a match, a client automatically retries the same room. It resumes the same match and seat using its local device profile. Press Disconnect to cancel retries. New players can join when the room is idle or the current match ends. The lobby supports room chat and stores the player name and play statistics locally, and calculates M.Rating from those statistics.
+
+## Host as spectator
+
+1. Check **Host as spectator** in the Room card, then click **Host**. All four seats are available to remote players or Agent bridges.
+2. Set the rules in the lobby, assign each player a seat in the **Room** card, and click **Start Game**. Choose **Tonpuu** for an East-only match. Strategy bots fill any empty seats.
+3. Use the arrows beside the nearest hand to switch seats. The host sees the selected seat's hand by default. **Show All Hands** turns the other three hands toward the center so their tile faces are visible. **Show Viewed Hand Only** restores the single-hand view.
+4. Review the hand and match results, switch between the table and settlement, and advance with **Next Hand** or the settlement countdown.
+
+In a spectator-hosted room, each seated client receives its own concealed hand. Opponents' concealed tiles stay masked in seated clients' snapshots through settlement. The Agent API continues to return only its own hand and the allowed public information.
+
+## Agent API
+
+Start a room normally and let the agent join before the host starts the match. Run the bridge from this project directory using Godot 4.6.x. Start one process per agent with a different local TCP port. Bridge clients use their own session identity and do not read or update the desktop play statistics.
+
+```powershell
+$env:MAHJONG_AGENT_TOKEN = python -c "import secrets; print(secrets.token_hex(32))"
+& ..\Godot_v4.6.1-stable_win64_console.exe --headless --path . --script res://scripts/AgentBridge.gd -- 47990
+```
+
+Give the calling agent the same token. The bridge listens on IPv4 loopback (`127.0.0.1`) and joins the Godot room over ENet using the room's LAN address and UDP port. Each TCP connection carries one UTF-8 JSON request and one JSON response, each terminated by a newline. Requests can contain up to 4,096 bytes before the newline.
+
+```python
+import json
+import os
+import socket
+
+def request(op, **fields):
+    message = {"token": os.environ["MAHJONG_AGENT_TOKEN"], "op": op, **fields}
+    with socket.create_connection(("127.0.0.1", 47990), timeout=2) as conn:
+        conn.sendall((json.dumps(message) + "\n").encode())
+        with conn.makefile("r", encoding="utf-8") as reader:
+            return json.loads(reader.readline())
+
+request("join", host="127.0.0.1", port=42424, name="Agent")
+state = request("observe")["state"]
+# Poll observe until the match starts and an action is available.
+# After choosing an action from state["actions"], send it with that revision.
+# request("act", revision=state["revision"], action=chosen_action["id"])
+```
+
+- `join` starts connecting. Poll `observe` for `joining`, `lobby`, `playing`, `join_failed`, `reconnecting`, `settlement`, or `finished`. A registered agent waiting for the host to assign its seat reports `lobby` with seat `-1`. `leave` disconnects and cancels reconnect attempts.
+- `observe` returns your seat and hand, the four rivers, visible dora indicators (including ura once revealed), four scores, round details, and available controls. Seat indices are 0–3. A turn or latest river seat of `-1` means no such seat is indicated. Round details include the hand serial, dealer, turn, honba, and riichi sticks. Completed hands include the settlement, and the final hand adds standings. Opponents' hands and melds, including hands revealed by the desktop UI at settlement, stay outside the API. The wall, hidden indicators, player profiles, chat, and raw snapshots are also excluded.
+- `act` takes one listed action ID and its observation's `revision`. The host still checks turn, timing, and rule legality. An accepted API response queues the action. The bridge normally waits 450 ms before forwarding and shortens that pause near the decision deadline. If the decision ends during the pause, the queued action expires. Watch subsequent observations for the result. An outdated observation returns `stale_revision`, and a repeat on the same revision returns `action_pending`. Re-observe after either error.
+- Actions cover hand discard (`discard:<index>`), drawn tile discard (`discard:drawn`), riichi followed by a discard, tsumo, ron, chi, pon, the three kinds of kan, pass, and the nine-terminals abort. Chi and kan choices include the applicable tile codes. Riichi and win declarations follow the desktop rules for false declarations. The host controls advancement after settlement.
+- During an unexpected disconnection, keep the bridge process running. It retries using its existing seat identity and resumes observations after receiving the host's full state.
 
 ## Tile Atlas
 
@@ -41,14 +86,14 @@ The main screen includes host-side rule settings. In a LAN game, the in-hand rul
 
 ## Playing with bots
 
-Host a room and click `Start Game` to play solo with three bots. The host starts in East. Multiplayer matches assign seats at the start. Bots use their own hand, public information, and the host's in-hand rules, including the allowed-yaku switches and minimum han.
+To play solo with three bots, host a room, assign yourself a seat in the Room card, and click `Start Game`. In multiplayer, choosing a seated player in another occupied seat swaps the two players. Assignments carry through the match. Bots use their own hand, public information, and the host's in-hand rules, including the allowed-yaku switches and minimum han.
 
 - Bots compare shanten and live improving tiles, including seven pairs and thirteen orphans. They prefer to retain dora and red fives in otherwise equal hands. When behind against opposing riichi, they prioritize tiles those opponents have discarded.
 - Chi and pon must lower shanten. In tenpai, bots check for a live winning tile with an allowed yaku and enough han. Further from tenpai, they require fixed value-honor sets that already meet the minimum. The winning-tile check respects open tanyao settings and excludes dora from the minimum.
 - Open kan requires live tenpai and enough value to give up a closed hand, such as double value winds or claiming a visible dora. Bots consider concealed and added kan when the resulting hand keeps its shanten. After their own riichi, they only consider concealed kans that preserve the waits. Against opposing riichi or near the end of the live wall, they pass on calls and kans while still taking legal wins.
 - Seats without a wait or a possible meld pass automatically after a short pause, with no call buttons. A matching wait opens the timed Ron and Pass controls even when furiten or a yaku rule would penalize the declaration. A possible meld also opens the timed controls.
 
-The center wind marker shows the remaining live-wall tile count. A completed kan moves one live-wall tile to the dead wall, shown in gray. A floating green octahedron marks the original hand slot of each seat’s latest discard until that player draws or completes a call. The latest discard is green while it remains in the river, and the winning tile is red. The discard type is also shown on screen as Tsumogiri or Tedashi. Bots wait 0.95 seconds on their own turn before acting.
+The center wind marker shows the remaining live-wall tile count. A completed kan moves one live-wall tile to the dead wall, shown in gray. A floating green octahedron marks the original hand slot of each seat’s latest discard until that player draws or completes a call. The latest discard is green while it remains in the river, and the winning tile is red. Bots wait 0.95 seconds on their own turn before acting.
 
 ## Wall And Dora
 
@@ -118,7 +163,7 @@ Tiles are shown with standard compact notation:
 - False riichi is checked only at exhaustive draw, and only then causes chombo if the riichi player is not tenpai.
 - After riichi, chi, pon, and open kan are blocked. Concealed kan must use the tile just drawn and preserve the locked hand's wait set.
 - After riichi, every draw still gives the player a chance to declare tsumo. Declaring tsumo on an invalid shape, no-yaku hand, or hand below the han constraint causes chombo. If not declaring tsumo, only the drawn tile can be discarded.
-- The seat declaring riichi sees a local tenpai and wait preview before choosing its discard. The shared declaration message omits those details.
+- A riichi declaration is locked in when the player discards.
 - Red fives: `0m`, `0p`, `0s`, replacing one normal five in each suit. The 0-red setting uses only normal fives; the 4-red setting replaces one extra `5p` with a second `0p`.
 - Host-configured rule settings for initial points, length, tobi, open tanyao, han constraint, red-five count, and kan dora timing.
 - Dealer repeat, honba, riichi sticks, noten payments, tobi ending, point settlement, and host-controlled next-hand dealing until east-only or hanchan completion.

@@ -23,6 +23,8 @@ const RIVER_ROW_SPACING := 0.62
 const CAMERA_HEIGHT := 8.5
 const CAMERA_DISTANCE := 10.0
 const CAMERA_FOV := 44.0
+# Give the inward-facing tiles enough clearance behind the two-high wall.
+const SPECTATOR_HAND_CLEARANCE := 0.50
 
 var atlas_image: Image
 var white_body_material: StandardMaterial3D
@@ -49,6 +51,11 @@ var pass_timer_label: Label3D
 var pass_display_deadline := 0
 
 var table_camera: Camera3D
+var spectator_seat := 0
+var spectator_all_hands := false
+var spectator_previous: Button
+var spectator_next: Button
+var spectator_hands_toggle: Button
 
 
 func _ready() -> void:
@@ -66,6 +73,8 @@ func _ready() -> void:
 	tile_root = Node3D.new()
 	tile_root.name = "Tiles"
 	add_child(tile_root)
+	if NetworkGame.host_spectating:
+		_build_spectator_controls()
 	NetworkGame.state_changed.connect(_refresh_from_game)
 	NetworkGame.lobby_changed.connect(_refresh_from_game)
 	get_viewport().size_changed.connect(_refresh_from_game)
@@ -185,25 +194,104 @@ func _create_camera() -> void:
 
 
 func _refresh_from_game() -> void:
-	_update_camera_for_my_seat()
+	_update_camera_for_view()
+	_update_spectator_controls()
 	_rebuild_wind_disc_labels()
 	_render_table_from_game()
 	_update_wind_status()
 
 
-func _update_camera_for_my_seat() -> void:
+func _view_seat() -> int:
+	if NetworkGame.host_spectating:
+		return spectator_seat
+	return maxi(0, NetworkGame.get_my_seat())
+
+
+func _update_camera_for_view() -> void:
 	if table_camera == null:
 		return
-	var seat := NetworkGame.get_my_seat()
-	if seat == -1 or not _has_active_game():
-		seat = 0
-	var outward: Vector3 = _hand_layout(seat).outward
+	var outward: Vector3 = _hand_layout(_view_seat()).outward
 	table_camera.position = outward * CAMERA_DISTANCE + Vector3.UP * CAMERA_HEIGHT
 	table_camera.look_at(outward * 0.57, Vector3.UP)
 
 
+func _build_spectator_controls() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 0
+	add_child(layer)
+	spectator_previous = Button.new()
+	spectator_next = Button.new()
+	spectator_hands_toggle = Button.new()
+	for button in [spectator_previous, spectator_next, spectator_hands_toggle]:
+		button.custom_minimum_size = Vector2(44, 44)
+		layer.add_child(button)
+	spectator_previous.text = "←"
+	spectator_next.text = "→"
+	for arrow in [spectator_previous, spectator_next]:
+		arrow.add_theme_font_size_override("font_size", 25)
+	spectator_previous.pressed.connect(_shift_spectator_view.bind(-1))
+	spectator_next.pressed.connect(_shift_spectator_view.bind(1))
+	spectator_hands_toggle.toggle_mode = true
+	spectator_hands_toggle.toggled.connect(_set_spectator_all_hands)
+
+
+func _shift_spectator_view(offset: int) -> void:
+	spectator_seat = posmod(spectator_seat + offset, 4)
+	_refresh_from_game()
+
+
+func _set_spectator_all_hands(show_all: bool) -> void:
+	spectator_all_hands = show_all
+	_refresh_from_game()
+
+
+func _update_spectator_controls() -> void:
+	if spectator_hands_toggle == null:
+		return
+	var layout := _hand_layout(spectator_seat)
+	var center: Vector3 = layout.start + layout.step * 6.0
+	var row_dir: Vector3 = -layout.step.normalized()
+	var left := table_camera.unproject_position(center - row_dir * 3.3)
+	var right := table_camera.unproject_position(center + row_dir * 3.8)
+	var middle := table_camera.unproject_position(center)
+	spectator_previous.tooltip_text = "Previous seat (%s)" % MahjongRules.SEAT_NAMES[posmod(spectator_seat - 1, 4)]
+	spectator_next.tooltip_text = "Next seat (%s)" % MahjongRules.SEAT_NAMES[posmod(spectator_seat + 1, 4)]
+	spectator_hands_toggle.text = "Show Viewed Hand Only" if spectator_all_hands else "Show All Hands"
+	spectator_hands_toggle.tooltip_text = "%s · %s" % [
+		MahjongRules.SEAT_NAMES[spectator_seat], NetworkGame.get_seat_display_name(spectator_seat)]
+	var width := get_viewport().get_visible_rect().size.x
+	if left.x < 28 or right.x > width - 28:
+		# Keep both arrows clear of the tiles when the hand nearly fills the window.
+		left.y += 50
+		right.y += 50
+	_place_spectator_control(spectator_previous, left)
+	_place_spectator_control(spectator_next, right)
+	_place_spectator_control(spectator_hands_toggle, middle + Vector2(0, 52))
+
+
+func _place_spectator_control(button: Button, center: Vector2) -> void:
+	button.reset_size()
+	var area := get_viewport().get_visible_rect().size
+	button.position = (center - button.size * 0.5).clamp(Vector2(6, 6), (area - button.size - Vector2(6, 6)).max(Vector2(6, 6)))
+
+
+func _spectator_shows_hand(seat: int) -> bool:
+	return NetworkGame.host_spectating and (spectator_all_hands or seat == spectator_seat)
+
+
+func _spectator_flips_hand(seat: int) -> bool:
+	return NetworkGame.host_spectating and spectator_all_hands and seat != spectator_seat
+
+
+func _shown_hand_layout(seat: int) -> Dictionary:
+	var layout := _hand_layout(seat)
+	if _spectator_flips_hand(seat):
+		layout.start += layout.outward * SPECTATOR_HAND_CLEARANCE
+	return layout
+
+
 func _has_active_game() -> bool:
-	return NetworkGame.game_state.has("player_states")
+	return NetworkGame.table_state().has("player_states")
 
 
 func _render_table_from_game() -> void:
@@ -215,18 +303,26 @@ func _render_table_from_game() -> void:
 		_release_unused_tiles()
 		return
 
-	var states: Array = NetworkGame.game_state.player_states
+	var states: Array = NetworkGame.table_state().player_states
 	for seat in range(4):
-		var closed_codes := _tile_codes_from_ints(states[seat].get("closed", []))
-		var drawn_code := _tile_code_or_empty(states[seat].get("drawn_tile", -1))
-		var layout := _hand_layout(seat)
-		_add_hand(seat, closed_codes, drawn_code, states[seat], layout.start, layout.step, layout.outward)
+		var hand: Dictionary = states[seat]
+		var show_hand := _spectator_shows_hand(seat)
+		if show_hand:
+			hand = NetworkGame.game_state.player_states[seat]
+		var closed_codes := _tile_codes_from_ints(hand.get("closed", []))
+		var drawn_code := _tile_code_or_empty(hand.get("drawn_tile", -1))
+		if NetworkGame.host_spectating and not show_hand:
+			closed_codes.fill("back")
+			if not drawn_code.is_empty():
+				drawn_code = "back"
+		var layout := _shown_hand_layout(seat)
+		_add_hand(seat, closed_codes, drawn_code, hand, layout.start, layout.step, layout.outward)
 	_add_discard_slot_indicators()
 
 	_add_dead_wall_from_game()
 	_add_win_indicator_display()
 	_add_win_tile_display()
-	_add_live_wall_from_count(NetworkGame.game_state.get("wall", []).size(), NetworkGame.game_state.get("dead_wall_fill", []).size())
+	_add_live_wall_from_count(NetworkGame.table_state().get("wall", []).size(), NetworkGame.table_state().get("dead_wall_fill", []).size())
 	_add_rivers_from_game()
 	_add_center_score_labels()
 	_add_riichi_sticks_from_game()
@@ -246,19 +342,20 @@ func _create_sample_table() -> void:
 
 
 func _add_hand(seat: int, codes: Array, drawn_code: String, state: Dictionary, start: Vector3, step: Vector3, outward: Vector3) -> void:
+	var face_outward := -outward if _spectator_flips_hand(seat) else outward
 	if _should_lay_down_hand(seat):
-		_add_laid_down_hand(seat, codes, drawn_code, start, step, outward, true, _winning_display_type_for_seat(seat) == "tsumo", _winning_display_type_for_seat(seat) == "tsumo" and NetworkGame.game_state.win_type == "tsumo")
+		_add_laid_down_hand(seat, codes, drawn_code, start, step, face_outward, true, _winning_display_type_for_seat(seat) == "tsumo", _winning_display_type_for_seat(seat) == "tsumo" and NetworkGame.table_state().win_type == "tsumo")
 		_add_melds(seat, state, start, step, outward)
 		return
 	if _should_show_draw_hand(seat):
-		_add_laid_down_hand(seat, codes, drawn_code, start, step, outward, _is_draw_tenpai(seat), not drawn_code.is_empty())
+		_add_laid_down_hand(seat, codes, drawn_code, start, step, face_outward, _is_draw_tenpai(seat) or _spectator_shows_hand(seat), not drawn_code.is_empty())
 		_add_melds(seat, state, start, step, outward)
 		return
 	for i in range(codes.size()):
-		var tile_root_node := _add_standing_tile(_standing_display_code(codes[i]), start + step * (12 - i), outward)
+		var tile_root_node := _add_standing_tile(_standing_display_code(codes[i]), start + step * (12 - i), face_outward)
 		_add_discard_click_target(tile_root_node, seat, i)
 	if not drawn_code.is_empty():
-		var drawn_root := _add_standing_tile(_standing_display_code(drawn_code), start + step * (12 - codes.size() - 0.65), outward)
+		var drawn_root := _add_standing_tile(_standing_display_code(drawn_code), start + step * (12 - codes.size() - 0.65), face_outward)
 		_add_discard_click_target(drawn_root, seat, -1)
 	_add_melds(seat, state, start, step, outward)
 
@@ -292,53 +389,53 @@ func _standing_display_code(code) -> String:
 
 
 func _should_lay_down_hand(seat: int) -> bool:
-	if not NetworkGame.game_state.has("player_states"):
+	if not NetworkGame.table_state().has("player_states"):
 		return false
-	if not NetworkGame.game_state.get("hand_complete", false):
+	if not NetworkGame.table_state().get("hand_complete", false):
 		return false
-	var winner_seat := int(NetworkGame.game_state.get("winner_seat", -1))
-	if NetworkGame.game_state.get("winner_seats", []).has(seat):
+	var winner_seat := int(NetworkGame.table_state().get("winner_seat", -1))
+	if NetworkGame.table_state().get("winner_seats", []).has(seat):
 		return true
-	if NetworkGame.game_state.get("ron_display_seats", []).has(seat):
+	if NetworkGame.table_state().get("ron_display_seats", []).has(seat):
 		return true
 	return winner_seat == -2 \
-		and int(NetworkGame.game_state.get("chombo_seat", -1)) == seat \
-		and not str(NetworkGame.game_state.get("chombo_win_type", "")).is_empty()
+		and int(NetworkGame.table_state().get("chombo_seat", -1)) == seat \
+		and not str(NetworkGame.table_state().get("chombo_win_type", "")).is_empty()
 
 
 func _should_show_draw_hand(seat: int) -> bool:
-	return NetworkGame.game_state.get("hand_complete", false) \
-		and int(NetworkGame.game_state.get("winner_seat", -999)) == -1 \
-		and (NetworkGame.game_state.has("draw_tenpai_seats") or NetworkGame.game_state.has("draw_reveal_seats")) \
+	return NetworkGame.table_state().get("hand_complete", false) \
+		and int(NetworkGame.table_state().get("winner_seat", -999)) == -1 \
+		and (NetworkGame.table_state().has("draw_tenpai_seats") or NetworkGame.table_state().has("draw_reveal_seats")) \
 		and seat >= 0
 
 
 func _is_draw_tenpai(seat: int) -> bool:
-	return NetworkGame.game_state.get("draw_tenpai_seats", []).has(seat) \
-		or NetworkGame.game_state.get("draw_reveal_seats", []).has(seat)
+	return NetworkGame.table_state().get("draw_tenpai_seats", []).has(seat) \
+		or NetworkGame.table_state().get("draw_reveal_seats", []).has(seat)
 
 
 func _winning_display_type_for_seat(seat: int) -> String:
-	if int(NetworkGame.game_state.get("winner_seat", -1)) == -2 and int(NetworkGame.game_state.get("chombo_seat", -1)) == seat:
-		return str(NetworkGame.game_state.get("chombo_win_type", ""))
-	return str(NetworkGame.game_state.get("win_type", ""))
+	if int(NetworkGame.table_state().get("winner_seat", -1)) == -2 and int(NetworkGame.table_state().get("chombo_seat", -1)) == seat:
+		return str(NetworkGame.table_state().get("chombo_win_type", ""))
+	return str(NetworkGame.table_state().get("win_type", ""))
 
 
 func _winning_tile_display_seat() -> int:
-	var winners: Array = NetworkGame.game_state.get("winner_seats", [])
-	var viewer := NetworkGame.get_my_seat()
+	var winners: Array = NetworkGame.table_state().get("winner_seats", [])
+	var viewer := _view_seat()
 	if winners.has(viewer):
 		return viewer
 	if not winners.is_empty():
 		return int(winners[0])
-	var ron_display: Array = NetworkGame.game_state.get("ron_display_seats", [])
+	var ron_display: Array = NetworkGame.table_state().get("ron_display_seats", [])
 	if not ron_display.is_empty():
 		return int(ron_display[0])
-	var winner := int(NetworkGame.game_state.get("winner_seat", -1))
+	var winner := int(NetworkGame.table_state().get("winner_seat", -1))
 	if winner >= 0:
 		return winner
 	if winner == -2:
-		return int(NetworkGame.game_state.get("chombo_seat", -1))
+		return int(NetworkGame.table_state().get("chombo_seat", -1))
 	return -1
 
 
@@ -494,8 +591,8 @@ func _add_dead_wall_from_game() -> void:
 	var y_rotation := _table_rotated_rotation(0.0)
 	var top_dora_index := 1
 	var drawn_rinshan_count := 0
-	if NetworkGame.game_state.has("rinshan_tiles"):
-		drawn_rinshan_count = 4 - NetworkGame.game_state.get("rinshan_tiles", []).size()
+	if NetworkGame.table_state().has("rinshan_tiles"):
+		drawn_rinshan_count = 4 - NetworkGame.table_state().get("rinshan_tiles", []).size()
 	var consumed_rinshan_positions: Array = []
 	var rinshan_positions := [
 		{"layer": 0, "index": 0},
@@ -506,7 +603,7 @@ func _add_dead_wall_from_game() -> void:
 	for i in range(clampi(drawn_rinshan_count, 0, 4)):
 		consumed_rinshan_positions.append(rinshan_positions[i])
 	if _should_move_win_indicators():
-		var moved_dora_count: int = NetworkGame.game_state.get("dora_indicators", []).size()
+		var moved_dora_count: int = NetworkGame.table_state().get("dora_indicators", []).size()
 		var move_ura := _winning_player_has_riichi()
 		for i in range(clampi(moved_dora_count, 0, 5)):
 			consumed_rinshan_positions.append({"layer": 1, "index": top_dora_index + i})
@@ -516,7 +613,7 @@ func _add_dead_wall_from_game() -> void:
 		if not _dead_wall_position_consumed(consumed_rinshan_positions, 0, i):
 			_add_tile("back", start + row_dir * (i * 0.46), y_rotation)
 
-	var visible_dora := _tile_codes_from_ints(NetworkGame.game_state.get("dora_indicators", []))
+	var visible_dora := _tile_codes_from_ints(NetworkGame.table_state().get("dora_indicators", []))
 	if visible_dora.is_empty():
 		visible_dora = ["3m"]
 	for i in range(6):
@@ -528,24 +625,24 @@ func _add_dead_wall_from_game() -> void:
 			code = visible_dora[dora_offset]
 		_add_tile(code, start + row_dir * ((i + 2) * 0.46) + Vector3(0, TILE_BODY_SIZE.y, 0), y_rotation)
 
-	for i in range(NetworkGame.game_state.get("dead_wall_fill", []).size()):
+	for i in range(NetworkGame.table_state().get("dead_wall_fill", []).size()):
 		var stack_offset := (8 + i / 2) * 0.46
 		var layer_height := float(i % 2) * TILE_BODY_SIZE.y
 		_add_tile("back", start + row_dir * stack_offset + Vector3(0, layer_height, 0), y_rotation)
 
 
 func _should_move_win_indicators() -> bool:
-	return bool(NetworkGame.game_state.get("show_win_indicators", false)) and _winning_tile_display_seat() != -1
+	return bool(NetworkGame.table_state().get("show_win_indicators", false)) and _winning_tile_display_seat() != -1
 
 
 func _winning_player_has_riichi() -> bool:
-	return bool(NetworkGame.game_state.get("show_ura_indicators", false))
+	return bool(NetworkGame.table_state().get("show_ura_indicators", false))
 
 
 func _add_win_indicator_display() -> void:
 	if not _should_move_win_indicators():
 		return
-	var dora_codes := _tile_codes_from_ints(NetworkGame.game_state.get("dora_indicators", []))
+	var dora_codes := _tile_codes_from_ints(NetworkGame.table_state().get("dora_indicators", []))
 	if dora_codes.is_empty():
 		return
 	var row_dir := _table_rotated_vector(Vector3.RIGHT)
@@ -553,7 +650,7 @@ func _add_win_indicator_display() -> void:
 	var row_rotation := _table_rotated_rotation(0.0)
 	var center_pos := _dead_wall_left_indicator_center(dora_codes.size())
 	if _winning_player_has_riichi():
-		var ura_codes := _tile_codes_from_ints(NetworkGame.game_state.get("ura_indicators", []))
+		var ura_codes := _tile_codes_from_ints(NetworkGame.table_state().get("ura_indicators", []))
 		ura_codes = ura_codes.slice(0, dora_codes.size())
 		_add_indicator_row_at(dora_codes, center_pos - outward * 0.27, row_dir, row_rotation)
 		_add_indicator_row_at(ura_codes, center_pos + outward * 0.27, row_dir, row_rotation)
@@ -573,20 +670,20 @@ func _add_win_tile_display() -> void:
 	var seat := _winning_tile_display_seat()
 	if seat < 0:
 		return
-	var tile_code := _tile_code_or_empty(NetworkGame.game_state.get("last_discard", -1))
+	var tile_code := _tile_code_or_empty(NetworkGame.table_state().get("last_discard", -1))
 	if tile_code.is_empty():
 		return
-	var layout := _hand_layout(seat)
-	var closed_size: int = NetworkGame.game_state.player_states[seat].get("closed", []).size()
+	var layout := _shown_hand_layout(seat)
+	var closed_size: int = NetworkGame.table_state().player_states[seat].get("closed", []).size()
 	var drawn_position: Vector3 = layout.start + layout.step * (12 - closed_size - 0.65)
-	_add_tile(tile_code, Vector3(drawn_position.x, layout.start.y, drawn_position.z), _flat_rotation_for_outward(layout.outward) + 90.0, "win" if NetworkGame.game_state.win_type == "ron" else "")
+	_add_tile(tile_code, Vector3(drawn_position.x, layout.start.y, drawn_position.z), _flat_rotation_for_outward(layout.outward) + 90.0, "win" if NetworkGame.table_state().win_type == "ron" else "")
 
 
 func _should_move_ron_tile() -> bool:
-	if int(NetworkGame.game_state.get("winner_seat", -1)) == -2:
-		return str(NetworkGame.game_state.get("chombo_win_type", "")) == "ron"
-	return str(NetworkGame.game_state.get("win_type", "")) == "ron" \
-		and bool(NetworkGame.game_state.get("show_win_indicators", false))
+	if int(NetworkGame.table_state().get("winner_seat", -1)) == -2:
+		return str(NetworkGame.table_state().get("chombo_win_type", "")) == "ron"
+	return str(NetworkGame.table_state().get("win_type", "")) == "ron" \
+		and bool(NetworkGame.table_state().get("show_win_indicators", false))
 
 
 func _add_indicator_row_at(codes: Array, center_pos: Vector3, row_dir: Vector3, y_rotation: float) -> void:
@@ -637,18 +734,18 @@ func _add_live_wall_from_count(tile_total: int, blocked_tiles := 0) -> void:
 
 
 func _add_rivers_from_game() -> void:
-	var highlight_seat: int = NetworkGame.game_state.get("river_highlight_seat", -1)
+	var highlight_seat: int = NetworkGame.table_state().get("river_highlight_seat", -1)
 	var rivers: Array = [[], [], [], []]
 	var riichi_indexes: Array = [-1, -1, -1, -1]
-	if NetworkGame.game_state.has("discards"):
+	if NetworkGame.table_state().has("discards"):
 		for seat in range(4):
-			rivers[seat] = _tile_codes_from_ints(NetworkGame.game_state.discards[seat])
-			if _should_move_ron_tile() and not NetworkGame.game_state.get("robbed_kan", false) and seat == int(NetworkGame.game_state.get("last_discard_seat", -1)) and not rivers[seat].is_empty():
+			rivers[seat] = _tile_codes_from_ints(NetworkGame.table_state().discards[seat])
+			if _should_move_ron_tile() and not NetworkGame.table_state().get("robbed_kan", false) and seat == int(NetworkGame.table_state().get("last_discard_seat", -1)) and not rivers[seat].is_empty():
 				rivers[seat].pop_back()
 				if highlight_seat == seat:
 					highlight_seat = -1
-			if NetworkGame.game_state.has("player_states"):
-				riichi_indexes[seat] = int(NetworkGame.game_state.player_states[seat].get("riichi_discard_index", -1))
+			if NetworkGame.table_state().has("player_states"):
+				riichi_indexes[seat] = int(NetworkGame.table_state().player_states[seat].get("riichi_discard_index", -1))
 	_add_rivers_from_codes(rivers, riichi_indexes, highlight_seat)
 
 
@@ -669,12 +766,12 @@ func _add_river(codes: Array, start: Vector3, column_step: Vector3, row_step: Ve
 
 
 func _add_discard_slot_indicators() -> void:
-	var slots: Array = NetworkGame.game_state.get("discard_slots", [])
+	var slots: Array = NetworkGame.table_state().get("discard_slots", [])
 	for seat in range(slots.size()):
 		var slot: float = slots[seat]
 		if slot < 0.0:
 			continue
-		var layout := _hand_layout(seat)
+		var layout := _shown_hand_layout(seat)
 		var position: Vector3 = layout.start + layout.step * (12.0 - slot)
 		position.y += TILE_BODY_SIZE.z * 0.5 + DISCARD_INDICATOR_RADIUS + DISCARD_INDICATOR_GAP
 		var marker := MeshInstance3D.new()
@@ -689,7 +786,7 @@ func _add_discard_slot_indicators() -> void:
 
 
 func _add_table_action_labels() -> void:
-	if not _has_active_game() or NetworkGame.game_state.get("hand_complete", false):
+	if NetworkGame.host_spectating or not _has_active_game() or NetworkGame.table_state().get("hand_complete", false):
 		return
 	var actions := _table_action_items()
 	if actions.is_empty():
@@ -740,12 +837,12 @@ func _table_action_items() -> Array:
 		for i in range(chi_options.size()):
 			items.append({"text": "Chi " + MahjongRules.tiles_to_text_in_order(chi_options[i]), "enabled": true, "callable": NetworkGame.request_chi.bind(i)})
 	var pon_text := "Pon"
-	if game_started and bool(claims.get("pon", false)) and NetworkGame.game_state.get("last_discard", -1) != -1:
-		pon_text += " " + MahjongRules.tile_name(NetworkGame.game_state.last_discard)
+	if game_started and bool(claims.get("pon", false)) and NetworkGame.table_state().get("last_discard", -1) != -1:
+		pon_text += " " + MahjongRules.tile_name(NetworkGame.table_state().last_discard)
 	items.append({"text": pon_text, "enabled": game_started and bool(claims.get("pon", false)), "callable": NetworkGame.request_pon})
 	var open_kan_text := "Open Kan"
-	if game_started and bool(claims.get("kan", false)) and NetworkGame.game_state.get("last_discard", -1) != -1:
-		open_kan_text += " " + MahjongRules.tile_name(NetworkGame.game_state.last_discard)
+	if game_started and bool(claims.get("kan", false)) and NetworkGame.table_state().get("last_discard", -1) != -1:
+		open_kan_text += " " + MahjongRules.tile_name(NetworkGame.table_state().last_discard)
 	items.append({"text": open_kan_text, "enabled": game_started and bool(claims.get("kan", false)), "callable": NetworkGame.request_open_kan})
 	if game_started and NetworkGame.can_tsumo() and NetworkGame.can_discard_tile_index(-1):
 		items.append({"text": _pass_button_text(), "enabled": true, "callable": NetworkGame.request_discard.bind(-1)})
@@ -796,7 +893,7 @@ func _on_table_action_input(_camera: Node, event: InputEvent, _position: Vector3
 
 func _add_center_score_labels(use_game_scores: bool = true) -> void:
 	var initial_score := int(NetworkGame.current_rules().get("initial_points", 25000))
-	var scores: Array = NetworkGame.game_state.get("scores", [initial_score, initial_score, initial_score, initial_score]) if use_game_scores else [initial_score, initial_score, initial_score, initial_score]
+	var scores: Array = NetworkGame.table_state().get("scores", [initial_score, initial_score, initial_score, initial_score]) if use_game_scores else [initial_score, initial_score, initial_score, initial_score]
 	for seat in range(4):
 		var score_text := str(int(scores[seat])) if seat < scores.size() else "25000"
 		var info := _wind_side_info(seat)
@@ -805,11 +902,8 @@ func _add_center_score_labels(use_game_scores: bool = true) -> void:
 
 
 func _add_player_name_labels() -> void:
-	var my_seat := NetworkGame.get_my_seat()
-	if my_seat == -1:
-		my_seat = 0
 	for seat in range(4):
-		if seat == my_seat:
+		if seat == _view_seat():
 			continue
 		var display_name := NetworkGame.get_seat_display_name(seat)
 		if display_name.is_empty():
@@ -836,11 +930,11 @@ func _add_player_name_label(text: String, position: Vector3) -> void:
 
 
 func _add_riichi_sticks_from_game() -> void:
-	if NetworkGame.game_state.get("hand_complete", false):
+	if NetworkGame.table_state().get("hand_complete", false):
 		return
-	if not NetworkGame.game_state.has("player_states"):
+	if not NetworkGame.table_state().has("player_states"):
 		return
-	var states: Array = NetworkGame.game_state.player_states
+	var states: Array = NetworkGame.table_state().player_states
 	for seat in range(min(4, states.size())):
 		var state: Dictionary = states[seat]
 		if state.get("riichi", false) or state.get("double_riichi", false):
@@ -860,7 +954,7 @@ func _wind_side_info(seat: int) -> Dictionary:
 
 
 func _dealer_table_rotation_degrees() -> float:
-	if not NetworkGame.game_state.has("dealer_seat"):
+	if not NetworkGame.table_state().has("dealer_seat"):
 		return 0.0
 	return float(NetworkGame.displayed_dealer_seat() * 90)
 
@@ -986,22 +1080,19 @@ func _update_wind_status() -> void:
 	if wind_status_label == null:
 		return
 	var round_text := "East 1"
-	if NetworkGame.game_state.has("hand_number"):
+	if NetworkGame.table_state().has("hand_number"):
 		round_text = NetworkGame.displayed_round_label()
 	wind_status_label.text = "%s\nHonba %d\nRiichi %d\nTiles %d" % [
 		round_text,
-		int(NetworkGame.game_state.get("hand_start", {}).get("honba", NetworkGame.game_state.get("honba", 0))),
-		int(NetworkGame.game_state.get("riichi_sticks", 0)),
-		NetworkGame.game_state.get("wall", []).size() if _has_active_game() else 46
+		int(NetworkGame.table_state().get("hand_start", {}).get("honba", NetworkGame.table_state().get("honba", 0))),
+		int(NetworkGame.table_state().get("riichi_sticks", 0)),
+		NetworkGame.table_state().get("wall", []).size() if _has_active_game() else 46
 	]
 	wind_status_label.rotation_degrees = Vector3(-90, _my_view_y_rotation(), 0)
 
 
 func _my_view_y_rotation() -> float:
-	var seat := NetworkGame.get_my_seat()
-	if seat == -1:
-		seat = 0
-	match seat:
+	match _view_seat():
 		1:
 			return 90.0
 		2:
