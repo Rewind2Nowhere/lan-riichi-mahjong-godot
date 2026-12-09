@@ -1047,7 +1047,8 @@ func _discard_tile_from_state(seat: int, tile_index: int) -> bool:
 	game_state.all_discards[seat].append(tile)
 	decision_generation += 1
 	var discard_event := {
-		"id": decision_generation, "seat": seat, "tile": tile, "from_draw": tile_index == -1
+		"id": decision_generation, "seat": seat, "tile": tile, "from_draw": tile_index == -1,
+		"riichi_declaration": game_state.riichi_declaration_discard
 	}
 	game_state.discard_event = discard_event
 	game_state.get_or_add("discard_history", []).append(discard_event)
@@ -1861,6 +1862,9 @@ func _refund_riichi_declaration(scores: Array, seat: int) -> void:
 	_settlement_breakdown().riichi.append({"seat": seat, "amount": 1000, "kind": "refund"})
 	game_state.riichi_sticks -= 1
 	game_state.riichi_declaration_discard = false
+	var discard: Dictionary = game_state.get("discard_event", {})
+	if discard.get("seat", -1) == seat and discard.get("riichi_declaration", false):
+		discard.riichi_cancelled = true
 	var state: Dictionary = game_state.player_states[seat]
 	state.riichi = false
 	state.double_riichi = false

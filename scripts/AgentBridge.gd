@@ -240,6 +240,7 @@ func _observe() -> Dictionary:
 			"riichi": hand.riichi, "riichi_pending": hand.riichi_pending
 		}
 	response.rivers = state.discards.map(_tile_codes)
+	response.riichi = state.player_states.map(func(player): return player.riichi)
 	response.discard_history = state.get("discard_history", []).map(_discard_view)
 	response.melds = state.player_states.map(
 		func(player): return _meld_views(player.melds + player.concealed_kans))
@@ -289,7 +290,8 @@ func _tile_codes(tiles: Array) -> Array:
 
 func _discard_view(discard: Dictionary) -> Dictionary:
 	return {"id": discard.id, "seat": discard.seat, "tile": rules.tile_name(discard.tile),
-		"from_draw": discard.from_draw}
+		"from_draw": discard.from_draw, "riichi_declaration": discard.get("riichi_declaration", false),
+		"riichi_cancelled": discard.get("riichi_cancelled", false)}
 
 
 func _meld_views(melds: Array, show_own_concealed := false) -> Array:
