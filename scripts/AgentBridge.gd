@@ -251,6 +251,8 @@ func _observe() -> Dictionary:
 		"honba": state.get("hand_start", {}).get("honba", state.honba),
 		"riichi_sticks": state.riichi_sticks
 	}
+	if state.has("rules"):
+		response.rules = _public_rules(state.rules)
 	if state.get("hand_complete", false):
 		response.settlement = _settlement(state)
 	if acted_revision != revision and pending_action.is_empty():
@@ -258,6 +260,24 @@ func _observe() -> Dictionary:
 			option.erase("send")
 			response.actions.append(option)
 	return response
+
+
+func _public_rules(active_rules: Dictionary) -> Dictionary:
+	var enabled: Array[String] = []
+	var disabled: Array[String] = []
+	var allowed: Dictionary = active_rules.get("allowed_yaku", {})
+	for yaku in rules.selectable_yaku_names():
+		if allowed.get(yaku, true):
+			enabled.append(yaku)
+		else:
+			disabled.append(yaku)
+	return {
+		"han_constraint": active_rules.get("han_constraint", "1"),
+		"enabled_yaku": enabled,
+		"disabled_yaku": disabled,
+		"game_length": active_rules.get("game_length", "tonpuu"),
+		"final_dealer_stop": active_rules.get("final_dealer_stop", true)
+	}
 
 
 func _tile_codes(tiles: Array) -> Array:
