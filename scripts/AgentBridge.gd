@@ -289,6 +289,21 @@ func _settlement(state: Dictionary) -> Dictionary:
 		"win_payments": payments,
 		"riichi_transfers": ledger.get("riichi", []).map(func(entry): return _pick(entry, ["seat", "amount", "kind"]))
 	}
+	var winning_tiles: Dictionary = state.get("winning_tiles", {})
+	result.winning_tiles = {}
+	for seat in result.winners:
+		var key := str(seat)
+		var tile: int = winning_tiles.get(key, -1)
+		if tile >= 0:
+			result.winning_tiles[key] = rules.tile_name(tile)
+	var waits: Dictionary = state.get("draw_tenpai_waits", {})
+	result.tenpai_waits = {}
+	for seat in result.tenpai:
+		var key := str(seat)
+		if waits.has(key):
+			result.tenpai_waits[key] = _tile_codes(waits[key])
+	if result.type == "draw":
+		result.reason = state.get("hand_result_reason", "")
 	if state.get("game_over", false):
 		result.standings = game.final_seat_order(state.scores)
 	return result

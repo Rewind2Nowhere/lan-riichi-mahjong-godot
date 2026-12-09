@@ -53,9 +53,6 @@ var pass_display_deadline := 0
 var table_camera: Camera3D
 var spectator_seat := 0
 var spectator_all_hands := false
-var spectator_previous: Button
-var spectator_next: Button
-var spectator_hands_toggle: Button
 
 
 func _ready() -> void:
@@ -73,8 +70,6 @@ func _ready() -> void:
 	tile_root = Node3D.new()
 	tile_root.name = "Tiles"
 	add_child(tile_root)
-	if NetworkGame.host_spectating:
-		_build_spectator_controls()
 	NetworkGame.state_changed.connect(_refresh_from_game)
 	NetworkGame.lobby_changed.connect(_refresh_from_game)
 	get_viewport().size_changed.connect(_refresh_from_game)
@@ -195,7 +190,6 @@ func _create_camera() -> void:
 
 func _refresh_from_game() -> void:
 	_update_camera_for_view()
-	_update_spectator_controls()
 	_rebuild_wind_disc_labels()
 	_render_table_from_game()
 	_update_wind_status()
@@ -215,64 +209,35 @@ func _update_camera_for_view() -> void:
 	table_camera.look_at(outward * 0.57, Vector3.UP)
 
 
-func _build_spectator_controls() -> void:
-	var layer := CanvasLayer.new()
-	layer.layer = 0
-	add_child(layer)
-	spectator_previous = Button.new()
-	spectator_next = Button.new()
-	spectator_hands_toggle = Button.new()
-	for button in [spectator_previous, spectator_next, spectator_hands_toggle]:
-		button.custom_minimum_size = Vector2(44, 44)
-		layer.add_child(button)
-	spectator_previous.text = "←"
-	spectator_next.text = "→"
-	for arrow in [spectator_previous, spectator_next]:
-		arrow.add_theme_font_size_override("font_size", 25)
-	spectator_previous.pressed.connect(_shift_spectator_view.bind(-1))
-	spectator_next.pressed.connect(_shift_spectator_view.bind(1))
-	spectator_hands_toggle.toggle_mode = true
-	spectator_hands_toggle.toggled.connect(_set_spectator_all_hands)
-
-
 func _shift_spectator_view(offset: int) -> void:
 	spectator_seat = posmod(spectator_seat + offset, 4)
 	_refresh_from_game()
 
 
-func _set_spectator_all_hands(show_all: bool) -> void:
-	spectator_all_hands = show_all
+func _toggle_spectator_hands() -> void:
+	spectator_all_hands = not spectator_all_hands
 	_refresh_from_game()
 
 
-func _update_spectator_controls() -> void:
-	if spectator_hands_toggle == null:
-		return
+func _add_spectator_controls() -> void:
 	var layout := _hand_layout(spectator_seat)
-	var center: Vector3 = layout.start + layout.step * 6.0
 	var row_dir: Vector3 = -layout.step.normalized()
-	var left := table_camera.unproject_position(center - row_dir * 3.3)
-	var right := table_camera.unproject_position(center + row_dir * 3.8)
-	var middle := table_camera.unproject_position(center)
-	spectator_previous.tooltip_text = "Previous seat (%s)" % MahjongRules.SEAT_NAMES[posmod(spectator_seat - 1, 4)]
-	spectator_next.tooltip_text = "Next seat (%s)" % MahjongRules.SEAT_NAMES[posmod(spectator_seat + 1, 4)]
-	spectator_hands_toggle.text = "Show Viewed Hand Only" if spectator_all_hands else "Show All Hands"
-	spectator_hands_toggle.tooltip_text = "%s · %s" % [
-		MahjongRules.SEAT_NAMES[spectator_seat], NetworkGame.get_seat_display_name(spectator_seat)]
+	var outward: Vector3 = layout.outward
+	var center: Vector3 = layout.start + layout.step * 6.0
+	center.y = 0.16
+	var rotation := _flat_rotation_for_outward(outward)
+	var arrow_x := 3.8
+	var center_screen := table_camera.unproject_position(center)
+	var right_screen := table_camera.unproject_position(center + row_dir * arrow_x)
 	var width := get_viewport().get_visible_rect().size.x
-	if left.x < 28 or right.x > width - 28:
-		# Keep both arrows clear of the tiles when the hand nearly fills the window.
-		left.y += 50
-		right.y += 50
-	_place_spectator_control(spectator_previous, left)
-	_place_spectator_control(spectator_next, right)
-	_place_spectator_control(spectator_hands_toggle, middle + Vector2(0, 52))
-
-
-func _place_spectator_control(button: Button, center: Vector2) -> void:
-	button.reset_size()
-	var area := get_viewport().get_visible_rect().size
-	button.position = (center - button.size * 0.5).clamp(Vector2(6, 6), (area - button.size - Vector2(6, 6)).max(Vector2(6, 6)))
+	var arrow_scale := minf(1.0, (width * 0.5 - 24.0) / maxf(right_screen.x - center_screen.x, 1.0))
+	var arrow_center := center
+	if arrow_scale < 1.0:
+		arrow_center += outward * 0.56
+	_add_table_action_label("←", _shift_spectator_view.bind(-1), arrow_center - row_dir * 3.35 * arrow_scale, rotation, 0.70, 1.0)
+	_add_table_action_label("→", _shift_spectator_view.bind(1), arrow_center + row_dir * arrow_x * arrow_scale, rotation, 0.70, 1.0)
+	var text := "Show Viewed Hand Only" if spectator_all_hands else "Show All Hands"
+	_add_table_action_label(text, _toggle_spectator_hands, center + outward * 0.82, rotation, 2.6, 1.0)
 
 
 func _spectator_shows_hand(seat: int) -> bool:
@@ -327,7 +292,10 @@ func _render_table_from_game() -> void:
 	_add_center_score_labels()
 	_add_riichi_sticks_from_game()
 	_add_player_name_labels()
-	_add_table_action_labels()
+	if NetworkGame.host_spectating:
+		_add_spectator_controls()
+	else:
+		_add_table_action_labels()
 	_release_unused_tiles()
 
 
@@ -786,7 +754,7 @@ func _add_discard_slot_indicators() -> void:
 
 
 func _add_table_action_labels() -> void:
-	if NetworkGame.host_spectating or not _has_active_game() or NetworkGame.table_state().get("hand_complete", false):
+	if not _has_active_game() or NetworkGame.table_state().get("hand_complete", false):
 		return
 	var actions := _table_action_items()
 	if actions.is_empty():

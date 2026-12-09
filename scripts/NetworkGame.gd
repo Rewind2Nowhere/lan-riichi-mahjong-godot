@@ -486,6 +486,7 @@ func _deal_new_hand(message: String) -> void:
 	game_state.erase("ron_chombo_claims")
 	game_state.erase("winner_seats")
 	game_state.erase("draw_tenpai_seats")
+	game_state.erase("draw_tenpai_waits")
 	game_state.erase("draw_reveal_seats")
 	game_state.erase("kyuushu_reveal_seats")
 	game_state.erase("ron_display_seats")
@@ -1602,7 +1603,7 @@ func _set_exhaustive_draw_result() -> void:
 	var tenpai_seats: Array = _tenpai_seats()
 	var dealer_tenpai: bool = tenpai_seats.has(dealer)
 	_apply_exhaustive_draw_payments(tenpai_seats)
-	game_state.draw_tenpai_seats = tenpai_seats
+	_record_draw_tenpai(tenpai_seats)
 	game_state.hand_result_reason = "The live wall is exhausted."
 	var dealer_failed_on_final: bool = not dealer_tenpai and _is_final_hand()
 	_advance_hand_position(dealer_tenpai, true)
@@ -1617,6 +1618,14 @@ func _set_exhaustive_draw_result() -> void:
 		str(dealer_tenpai),
 		_next_hand_message()
 	]
+
+
+func _record_draw_tenpai(seats: Array) -> void:
+	game_state.draw_tenpai_seats = seats
+	var waits := {}
+	for seat in seats:
+		waits[str(seat)] = MahjongRules.winning_tiles_for_player_state(game_state.player_states[seat])
+	game_state.draw_tenpai_waits = waits
 
 
 func _set_abortive_draw_result(reason: String, dealer_repeats: bool = true) -> void:
@@ -1718,7 +1727,7 @@ func _settle_nagashi_mangan() -> bool:
 		var tenpai_seats := _tenpai_seats()
 		var dealer_tenpai := tenpai_seats.has(dealer)
 		var ends_match := not dealer_tenpai and _is_final_hand()
-		game_state.draw_tenpai_seats = tenpai_seats
+		_record_draw_tenpai(tenpai_seats)
 		_advance_hand_position(dealer_tenpai, true)
 		if ends_match:
 			_award_riichi_sticks_to_top_score()
@@ -3331,6 +3340,17 @@ func _public_state_snapshot(reveal_settlement_hands := true) -> Dictionary:
 			state.drawn_tile = -2 if int(state.get("drawn_tile", -1)) != -1 else -1
 		states.append(state)
 	public_state.player_states = states
+	if game_state.get("hand_complete", false):
+		var winning_tiles := {}
+		match game_state.get("win_type", ""):
+			"tsumo":
+				for seat in game_state.get("winner_seats", []):
+					winning_tiles[str(seat)] = game_state.player_states[seat].drawn_tile
+			"ron":
+				for seat in game_state.get("winner_seats", []):
+					winning_tiles[str(seat)] = game_state.last_discard
+		if not winning_tiles.is_empty():
+			public_state.winning_tiles = winning_tiles
 	if host_spectating and not game_state.get("pending_chi", {}).is_empty():
 		public_state.pending_chi = {"seat": game_state.pending_chi.seat}
 	public_state.wall = _hidden_tiles(game_state.get("wall", []).size())
